@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vetor Zero III • Operações em Alcázar</title>
+    <link rel="stylesheet" href="./styles/main.css" />
+    <link rel="stylesheet" href="./styles/hud.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <symbol id="logo" viewBox="0 0 64 48">
+          <path
+            d="M0 2H13L30 30 45 5H32L26 15 19 2H63L35 47H25Z"
+            fill="currentColor"
+          />
+          <path d="M48 44 62 22V44Z" fill="currentColor" />
+        </symbol>
+        <symbol id="defend" viewBox="0 0 64 64">
+          <path
+            d="M32 3 56 12V29Q54 48 32 61 10 48 8 29V12Z"
+            fill="currentColor"
+          />
+          <path
+            d="M32 8 51 15 V29Q50 44 32 55 14 44 13 29V15Z"
+            fill="#182633"
+          />
+          <path
+            d="m32 13 5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2Z"
+            fill="currentColor"
+          />
+        </symbol>
+        <symbol id="attack" viewBox="0 0 64 64">
+          <path
+            d="M30 2 54 18 61 40 46 55 39 48 51 34 41 21 45 33 32 47 19 33 23 21 13 34 25 48 18 55 3 40 10 18ZM24 51 32 58 40 51 32 45Z"
+            fill="currentColor"
+          />
+          <path
+            d="m18 24 11 5 1 5-10-4ZM46 24 35 29 34 34 44 30Z"
+            fill="#291c15"
+          />
+        </symbol>
+        <symbol id="sound" viewBox="0 0 24 24">
+          <path d="M3 9H7L12 5V19L7 15H3ZM15 8Q20 12 15 16M18 5Q26 12 18 19" />
+        </symbol>
+        <symbol id="mute" viewBox="0 0 24 24">
+          <path d="M3 9H7L12 5V19L7 15H3ZM16 9 22 15M16 15 22 9" />
+        </symbol>
+        <symbol id="full" viewBox="0 0 24 24">
+          <path d="M3 9V3H9M15 3H21V9M3 15V21H9M15 21H21V15" />
+        </symbol>
+        <symbol id="gear" viewBox="0 0 24 24">
+          <path
+            d="M10 2H14L15 5 17 6 20 5 22 9 20 11V13L22 15 20 19 17 18 15 19 14 22H10L9 19 7 18 4 19 2 15 4 13V11L2 9 4 5 7 6 9 5Z"
+          />
+          <circle cx="12" cy="12" r="3.5" />
+        </symbol>
+        <symbol id="keys" viewBox="0 0 24 24">
+          <rect x="1" y="5" width="22" height="14" rx="2" />
+          <path
+            d="M4 9H6M8 9H10M12 9H14M16 9H20M4 12H6M8 12H10M12 12H14M16 12H20M7 15H17"
+          />
+        </symbol>
+        <symbol id="pin" viewBox="0 0 24 24">
+          <path d="M12 22Q4 13 4 9a8 8 0 0 1 16 0Q20 13 12 22Z" />
+          <circle cx="12" cy="9" r="3" />
+        </symbol>
+        <symbol id="target" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8" />
+          <path d="M0 12H7M17 12H24M12 0V7M12 17V24" />
+          <circle cx="12" cy="12" r="1" />
+        </symbol>
+      </defs>
+    </svg>
+    <canvas id="view"></canvas><canvas id="hud"></canvas>
+    <div id="home">
+      <div id="shade"></div>
+      <header>
+        <svg id="brand"><use href="#logo" /></svg>
+        <strong class="wordmark">VETOR ZERO <i>III</i></strong>
+        <nav>
+          <button class="active" id="playTab">Operações</button
+          ><button id="gearTab">
+            <svg><use href="#gear" /></svg>Configurações</button
+          ><button id="keyTab">
+            <svg><use href="#keys" /></svg>Controles
+          </button>
+        </nav>
+        <div class="grow"></div>
+        <span id="xp"></span
+        ><button
+          class="icon"
+          title="Ativar ou silenciar áudio"
+          id="audioToggle"
+        >
+          <svg><use id="volumeIcon" href="#sound" /></svg>
+        </button>
+        <button class="icon" id="screen" title="Tela cheia">
+          <svg><use href="#full" /></svg>
+        </button>
+      </header>
+
+      <main>
+        <div class="briefbox" aria-live="polite">
+          <div class="opline">
+            <span id="opNo"></span><span id="opType"></span>
+          </div>
+          <h1 id="opTitle"></h1>
+          <div class="stats">
+            <span id="rating"></span><b>/</b><span id="opTime"></span><b>/</b
+            ><span id="reward"></span>
+          </div>
+          <p id="summaryText"></p>
+          <div class="missionGoal">
+            <svg><use href="#target" /></svg><span id="goal"></span>
+          </div>
+        </div>
+        <div class="choices">
+          <label
+            >Facção<select id="faction">
+              <option value="0">CT · Defesa</option>
+              <option value="1">TR · Ataque</option>
+            </select></label
+          >
+          <label
+            >IA adversária<select id="difficulty">
+              <option value="0">Recruta</option>
+              <option value="1" selected>Tático</option>
+              <option value="2">Veterano</option>
+              <option value="3">Global</option>
+            </select></label
+          >
+          <label
+            >Tempo<select id="duration">
+              <option value="165">Padrão · 2:45</option>
+              <option value="240">Estendido · 4:00</option>
+              <option value="360">Maratona · 6:00</option>
+            </select></label
+          >
+        </div>
+        <button id="start" class="action" disabled>
+          <svg viewBox="0 0 20 24"><path d="M2 1 19 12 2 23Z" /></svg
+          ><span>Iniciar operação</span><span class="arrows">❯❯</span>
+        </button>
+        <div id="bootNote" role="status">Preparando Alcázar…</div>
+      </main>
+      <div id="cameraTag">
+        <i></i> ALCÁZAR <b>/</b> <span id="teamSize">5 × 5</span>
+      </div>
+      <section class="operations" aria-label="Seleção de operação">
+        <div class="railTop">
+          <span>OPERAÇÕES</span><span id="counter"></span>
+          <div class="grow"></div>
+          <button id="previous" aria-label="Operação anterior">←</button
+          ><button id="next" aria-label="Próxima operação">→</button>
+        </div>
+        <div id="track"><div id="cards"></div></div>
+      </section>
+    </div>
+    <div id="overlay" hidden>
+      <section id="panel">
+        <div class="flex">
+          <div class="eyebrow"><span></span> VETOR ZERO <b>/</b> ALCÁZAR</div>
+          <div class="grow"></div>
+          <button class="icon" id="close" title="Fechar">✕</button>
+        </div>
+        <div id="pause" hidden>
+          <h2>Jogo pausado</h2>
+          <p id="status"></p>
+          <button id="resume" class="action">Continuar</button>
+          <button id="pauseSettings" class="line">Configurações</button>
+          <button id="pauseKeys" class="line">Controles</button>
+          <button id="leave" class="line">Voltar ao início</button>
+        </div>
+        <div id="settings" hidden>
+          <h2>Configurações</h2>
+          <div class="opt">
+            <label for="quality">Qualidade gráfica</label
+            ><select id="quality">
+              <option value="-1" selected>Leve</option>
+              <option value="0">Médio</option>
+              <option value="1">Alto</option>
+              <option value="2">Ultra</option>
+            </select>
+          </div>
+          <div class="opt">
+            <label for="resolution">Escala de resolução</label
+            ><select id="resolution">
+              <option value=".75" selected>75%</option>
+              <option value="1">100%</option>
+            </select>
+          </div>
+          <div class="opt">
+            <label for="skin">Acabamento</label
+            ><select id="skin">
+              <option value="0">Tático Padrão</option>
+              <option value="1">Carbono Urbano</option>
+              <option value="2">Ouro Real</option>
+              <option value="3">Camuflagem Deserto</option>
+              <option value="4">Neon Cyber</option>
+            </select>
+          </div>
+          <div class="opt">
+            <label for="radio">Rádio da equipe</label
+            ><input id="radio" type="checkbox" checked />
+          </div>
+          <div class="opt">
+            <label for="sense">Sensibilidade</label
+            ><input
+              id="sense"
+              type="range"
+              min="20"
+              max="250"
+              step="5"
+              value="100"
+            /><output></output>
+          </div>
+          <div class="opt">
+            <label for="volume">Volume</label
+            ><input
+              id="volume"
+              type="range"
+              min="0"
+              max="100"
+              value="55"
+            /><output></output>
+          </div>
+          <div class="opt">
+            <label for="size">Tamanho da mira</label
+            ><input
+              id="size"
+              type="range"
+              min="2"
+              max="16"
+              value="7"
+            /><output></output>
+          </div>
+          <div class="opt">
+            <label for="color">Cor da mira</label
+            ><input id="color" type="color" value="#66ffbc" />
+          </div>
+          <div class="opt">
+            <label for="showfps">Exibir FPS</label
+            ><input type="checkbox" id="showfps" checked />
+          </div>
+          <button class="action back">Concluir</button>
+        </div>
+        <div id="controls" hidden>
+          <h2>Controles</h2>
+          <div id="keyGrid"></div>
+          <p id="tips">
+            CT defende as áreas A e B. TR leva a C4 até uma delas. Segure E sem
+            se mover para plantar ou desarmar. Desarme em 10 s ou em 5 s com
+            kit. Para entregar uma arma, mire em um aliado próximo e use G.
+          </p>
+          <button class="action back">Voltar</button>
+        </div>
+        <div id="shop" hidden>
+          <h2>Comprar <strong id="cash"></strong></h2>
+          <p id="shopInfo"></p>
+          <div id="categories"></div>
+          <div id="items"></div>
+          <button class="action back">Voltar à partida &nbsp; [B]</button>
+        </div>
+        <div id="finished" hidden>
+          <h2 id="verdict"></h2>
+          <p id="summary"></p>
+          <div id="finalScore"></div>
+          <button id="again" class="action">Jogar novamente</button
+          ><button id="exit" class="line">Voltar ao início</button>
+        </div>
+      </section>
+    </div>
+    <noscript>Ative o JavaScript para jogar.</noscript>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
