@@ -42,7 +42,8 @@ function weaponArt(id) {
       }
     }
   } else {
-    const geo = getWeapon(id).drop;
+    const source = getWeapon(id).drop,
+      geo = source.index ? source.toNonIndexed() : source;
     geo.computeBoundingBox();
     let { position: p, color: rgb } = geo.attributes,
       mid = geo.boundingBox.getCenter(V()),
@@ -97,11 +98,26 @@ function showShop() {
   if (!valid(state.shopCat)) state.shopCat = [2, 1, 0, 3, 4].find(valid);
   $('cash').textContent = '$ ' + state.me.money;
   $('shopInfo').textContent =
-    state.missionId === 10
-      ? 'Arsenal livre durante toda a operação'
-      : 'Tempo de compra pausado  •  ' + Math.ceil(22 - state.elapsed) + ' s restantes';
+    state.missionId === 7 && state.round > 1
+      ? 'Intervalo entre ondas • ' + Math.ceil(state.frozen) + ' s de simulação restantes'
+      : state.missionId === 10
+        ? 'Arsenal livre durante toda a operação'
+        : 'Tempo de compra pausado  •  ' + Math.ceil(22 - state.elapsed) + ' s restantes';
   $('items').replaceChildren();
   $('categories').replaceChildren();
+  if (state.missionId === 7 && state.round > 1) {
+    const refill = document.createElement('button');
+    refill.innerHTML = '<span>Repor munição</span><b>$ 200</b>';
+    refill.disabled =
+      state.me.money < 200 ||
+      ![1, 2].some((k) => state.me.bag[k] && state.me.bag[k].reserve < guns[state.me.bag[k].id].stock);
+    refill.onclick = () => {
+      state.me.money -= 200;
+      for (const k of [1, 2]) if (state.me.bag[k]) state.me.bag[k].reserve = guns[state.me.bag[k].id].stock;
+      showShop();
+    };
+    $('items').append(refill);
+  }
   categories.forEach((cat, i) => {
     let b = document.createElement('button');
     b.textContent = cat;

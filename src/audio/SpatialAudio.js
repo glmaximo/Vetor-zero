@@ -1,4 +1,5 @@
 import { $, polar, rnd, state } from '../core/Context.js';
+import { guns } from '../weapons/WeaponCatalog.js';
 // Áudio sintetizado. Cada fonte espacial é posicionada em relação à câmera.
 
 function soundOn() {
@@ -24,12 +25,13 @@ function sound(id, pos = null, quiet = false) {
   if (!state.ac || state.muted || state.ac.state !== 'running') return;
   let out = state.bus;
   if (pos) {
-    if (!state.camera || state.camera.position.distanceToSquared(pos) > 65 * 65) return;
+    const radius = quiet ? 35 : guns[id]?.optic === 6 || id === 'boom' ? 235 : guns[id] ? 115 : 65;
+    if (!state.camera || state.camera.position.distanceToSquared(pos) > radius * radius) return;
     let p = state.ac.createPanner();
     p.panningModel = state.quality > 0 ? 'HRTF' : 'equalpower';
     p.distanceModel = 'inverse';
     p.refDistance = id === 'ping' ? 4.2 : 3;
-    p.maxDistance = 65;
+    p.maxDistance = radius;
     p.rolloffFactor = quiet ? 1.75 : 1.03;
     p.positionX.value = pos.x;
     p.positionZ.value = pos.z;
@@ -119,6 +121,14 @@ function sound(id, pos = null, quiet = false) {
       case 'glass':
         pulse(9700, 1700, 0.53, 1.06);
         for (let j = 0; j < 7; j++) pulse(rnd(1100, 5800), 1600, 0.25, 0.083, 0.04 * j, 'sine');
+        break;
+      case 'helmet':
+        pulse(3800, 290, 0.22, 0.74);
+        pulse(1350, 810, 0.25, 0.19, 0.004, 'triangle');
+        break;
+      case 'door':
+        pulse(185, 74, 0.32, 0.42);
+        pulse(734, 150, 0.23, 0.32, 0.18);
         break;
       case 'crack':
         pulse(1900, 120, 0.28, 0.76);

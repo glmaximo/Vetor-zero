@@ -2,10 +2,14 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Vetor Zero III • Operações em Alcázar</title>
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <title>Vetor Zero 4.1 • Operações em Ártemis</title>
     <link rel="stylesheet" href="./styles/main.css" />
     <link rel="stylesheet" href="./styles/hud.css" />
+    <link rel="stylesheet" href="./styles/mobile.css" />
     <script type="importmap">
       {
         "imports": {
@@ -16,43 +20,23 @@
     </script>
   </head>
   <body>
-    <svg
-      width="0"
-      height="0"
-      style="position: absolute"
-      xmlns="http://www.w3.org/2000/svg"
-    >
+    <svg width="0" height="0" style="position: absolute" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <symbol id="logo" viewBox="0 0 64 48">
-          <path
-            d="M0 2H13L30 30 45 5H32L26 15 19 2H63L35 47H25Z"
-            fill="currentColor"
-          />
+          <path d="M0 2H13L30 30 45 5H32L26 15 19 2H63L35 47H25Z" fill="currentColor" />
           <path d="M48 44 62 22V44Z" fill="currentColor" />
         </symbol>
         <symbol id="defend" viewBox="0 0 64 64">
-          <path
-            d="M32 3 56 12V29Q54 48 32 61 10 48 8 29V12Z"
-            fill="currentColor"
-          />
-          <path
-            d="M32 8 51 15 V29Q50 44 32 55 14 44 13 29V15Z"
-            fill="#182633"
-          />
-          <path
-            d="m32 13 5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2Z"
-            fill="currentColor"
-          />
+          <path d="M32 3 56 12V29Q54 48 32 61 10 48 8 29V12Z" fill="currentColor" />
+          <path d="M32 8 51 15 V29Q50 44 32 55 14 44 13 29V15Z" fill="#182633" />
+          <path d="m32 13 5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2Z" fill="currentColor" />
         </symbol>
         <symbol id="attack" viewBox="0 0 64 64">
           <path
             d="M30 2 54 18 61 40 46 55 39 48 51 34 41 21 45 33 32 47 19 33 23 21 13 34 25 48 18 55 3 40 10 18ZM24 51 32 58 40 51 32 45Z"
             fill="currentColor"
           />
-          <path
-            d="m18 24 11 5 1 5-10-4ZM46 24 35 29 34 34 44 30Z"
-            fill="#291c15"
-          />
+          <path d="m18 24 11 5 1 5-10-4ZM46 24 35 29 34 34 44 30Z" fill="#291c15" />
         </symbol>
         <symbol id="sound" viewBox="0 0 24 24">
           <path d="M3 9H7L12 5V19L7 15H3ZM15 8Q20 12 15 16M18 5Q26 12 18 19" />
@@ -71,9 +55,7 @@
         </symbol>
         <symbol id="keys" viewBox="0 0 24 24">
           <rect x="1" y="5" width="22" height="14" rx="2" />
-          <path
-            d="M4 9H6M8 9H10M12 9H14M16 9H20M4 12H6M8 12H10M12 12H14M16 12H20M7 15H17"
-          />
+          <path d="M4 9H6M8 9H10M12 9H14M16 9H20M4 12H6M8 12H10M12 12H14M16 12H20M7 15H17" />
         </symbol>
         <symbol id="pin" viewBox="0 0 24 24">
           <path d="M12 22Q4 13 4 9a8 8 0 0 1 16 0Q20 13 12 22Z" />
@@ -87,11 +69,19 @@
       </defs>
     </svg>
     <canvas id="view"></canvas><canvas id="hud"></canvas>
+    <div id="pad">
+      <div id="joy" data-key="stick"><span id="stick"></span></div>
+    </div>
+    <aside id="rotate">
+      <strong>Gire o dispositivo</strong>
+      <p>Jogue com a tela na horizontal.</p>
+      <button class="action" id="fullTouch">Tela cheia</button>
+    </aside>
     <div id="home">
       <div id="shade"></div>
       <header>
         <svg id="brand"><use href="#logo" /></svg>
-        <strong class="wordmark">VETOR ZERO <i>III</i></strong>
+        <strong class="wordmark">VETOR ZERO <i>4.1</i></strong>
         <nav>
           <button class="active" id="playTab">Operações</button
           ><button id="gearTab">
@@ -102,11 +92,7 @@
         </nav>
         <div class="grow"></div>
         <span id="xp"></span
-        ><button
-          class="icon"
-          title="Ativar ou silenciar áudio"
-          id="audioToggle"
-        >
+        ><button class="icon" title="Ativar ou silenciar áudio" id="audioToggle">
           <svg><use id="volumeIcon" href="#sound" /></svg>
         </button>
         <button class="icon" id="screen" title="Tela cheia">
@@ -116,13 +102,10 @@
 
       <main>
         <div class="briefbox" aria-live="polite">
-          <div class="opline">
-            <span id="opNo"></span><span id="opType"></span>
-          </div>
+          <div class="opline"><span id="opNo"></span><span id="opType"></span></div>
           <h1 id="opTitle"></h1>
           <div class="stats">
-            <span id="rating"></span><b>/</b><span id="opTime"></span><b>/</b
-            ><span id="reward"></span>
+            <span id="rating"></span><b>/</b><span id="opTime"></span><b>/</b><span id="reward"></span>
           </div>
           <p id="summaryText"></p>
           <div class="missionGoal">
@@ -132,35 +115,33 @@
         <div class="choices">
           <label
             >Facção<select id="faction">
-              <option value="0">CT · Defesa</option>
+              <option value="0">CT · Esquadrão</option>
               <option value="1">TR · Ataque</option>
             </select></label
           >
           <label
             >IA adversária<select id="difficulty">
               <option value="0">Recruta</option>
-              <option value="1" selected>Tático</option>
-              <option value="2">Veterano</option>
+              <option value="1">Tático</option>
+              <option value="2" selected>Veterano</option>
               <option value="3">Global</option>
             </select></label
           >
           <label
             >Tempo<select id="duration">
-              <option value="165">Padrão · 2:45</option>
-              <option value="240">Estendido · 4:00</option>
-              <option value="360">Maratona · 6:00</option>
+              <option value="240">Longo · 4:00</option>
+              <option value="360">Tático · 6:00</option>
+              <option value="600">Maratona · 10:00</option>
             </select></label
           >
         </div>
         <button id="start" class="action" disabled>
-          <svg viewBox="0 0 20 24"><path d="M2 1 19 12 2 23Z" /></svg
-          ><span>Iniciar operação</span><span class="arrows">❯❯</span>
+          <svg viewBox="0 0 20 24"><path d="M2 1 19 12 2 23Z" /></svg><span>Iniciar operação</span
+          ><span class="arrows">❯❯</span>
         </button>
-        <div id="bootNote" role="status">Preparando Alcázar…</div>
+        <div id="bootNote" role="status">Preparando Ártemis…</div>
       </main>
-      <div id="cameraTag">
-        <i></i> ALCÁZAR <b>/</b> <span id="teamSize">5 × 5</span>
-      </div>
+      <div id="cameraTag"><i></i> ÁRTEMIS <b>/</b> <span id="teamSize">5 × 5</span></div>
       <section class="operations" aria-label="Seleção de operação">
         <div class="railTop">
           <span>OPERAÇÕES</span><span id="counter"></span>
@@ -174,7 +155,7 @@
     <div id="overlay" hidden>
       <section id="panel">
         <div class="flex">
-          <div class="eyebrow"><span></span> VETOR ZERO <b>/</b> ALCÁZAR</div>
+          <div class="eyebrow"><span></span> VETOR ZERO <b>/</b> ÁRTEMIS</div>
           <div class="grow"></div>
           <button class="icon" id="close" title="Fechar">✕</button>
         </div>
@@ -188,6 +169,28 @@
         </div>
         <div id="settings" hidden>
           <h2>Configurações</h2>
+          <div class="opt">
+            <label for="mobile">Controles por toque</label><input type="checkbox" id="mobile" />
+          </div>
+          <div class="opt">
+            <label for="touchSense">Sensibilidade do toque</label
+            ><input type="range" id="touchSense" min="30" max="240" value="120" /><output></output>
+          </div>
+          <div class="opt">
+            <label for="series">Fronteira Tática</label
+            ><select id="series">
+              <option value="16">MR16</option>
+              <option value="24">MR24</option>
+            </select>
+          </div>
+          <div class="opt">
+            <label for="warTime">Guerra Prolongada</label
+            ><select id="warTime">
+              <option value="900">15 min</option>
+              <option value="1200" selected>20 min</option>
+              <option value="1500">25 min</option>
+            </select>
+          </div>
           <div class="opt">
             <label for="quality">Qualidade gráfica</label
             ><select id="quality">
@@ -211,51 +214,29 @@
               <option value="1">Carbono Urbano</option>
               <option value="2">Ouro Real</option>
               <option value="3">Camuflagem Deserto</option>
-              <option value="4">Neon Cyber</option>
+              <option value="4">Tigre Laranja / Preto</option>
             </select>
           </div>
           <div class="opt">
-            <label for="radio">Rádio da equipe</label
-            ><input id="radio" type="checkbox" checked />
+            <label for="radio">Rádio da equipe</label><input id="radio" type="checkbox" checked />
           </div>
           <div class="opt">
             <label for="sense">Sensibilidade</label
-            ><input
-              id="sense"
-              type="range"
-              min="20"
-              max="250"
-              step="5"
-              value="100"
-            /><output></output>
+            ><input id="sense" type="range" min="20" max="250" step="5" value="100" /><output></output>
           </div>
           <div class="opt">
             <label for="volume">Volume</label
-            ><input
-              id="volume"
-              type="range"
-              min="0"
-              max="100"
-              value="55"
-            /><output></output>
+            ><input id="volume" type="range" min="0" max="100" value="55" /><output></output>
           </div>
           <div class="opt">
             <label for="size">Tamanho da mira</label
-            ><input
-              id="size"
-              type="range"
-              min="2"
-              max="16"
-              value="7"
-            /><output></output>
+            ><input id="size" type="range" min="2" max="16" value="7" /><output></output>
           </div>
           <div class="opt">
-            <label for="color">Cor da mira</label
-            ><input id="color" type="color" value="#66ffbc" />
+            <label for="color">Cor da mira</label><input id="color" type="color" value="#66ffbc" />
           </div>
           <div class="opt">
-            <label for="showfps">Exibir FPS</label
-            ><input type="checkbox" id="showfps" checked />
+            <label for="showfps">Exibir FPS</label><input type="checkbox" id="showfps" checked />
           </div>
           <button class="action back">Concluir</button>
         </div>
@@ -263,9 +244,9 @@
           <h2>Controles</h2>
           <div id="keyGrid"></div>
           <p id="tips">
-            CT defende as áreas A e B. TR leva a C4 até uma delas. Segure E sem
-            se mover para plantar ou desarmar. Desarme em 10 s ou em 5 s com
-            kit. Para entregar uma arma, mire em um aliado próximo e use G.
+            CT defende as áreas A e B. TR leva a C4 até uma delas. Segure F sem se mover para plantar ou
+            desarmar. Desarme em 10 s ou em 5 s com kit. No toque, use o botão de ação e pressione 4 para
+            alternar granadas. Para entregar uma arma, mire em um aliado próximo e use G.
           </p>
           <button class="action back">Voltar</button>
         </div>
@@ -278,6 +259,7 @@
         </div>
         <div id="finished" hidden>
           <h2 id="verdict"></h2>
+          <div id="grade"></div>
           <p id="summary"></p>
           <div id="finalScore"></div>
           <button id="again" class="action">Jogar novamente</button

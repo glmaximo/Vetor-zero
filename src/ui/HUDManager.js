@@ -1,7 +1,22 @@
-import { $, TAU, clamp, colors, ctx, dist, eye, inBuy, keys, point, sides, state } from '../core/Context.js';
+import {
+  $,
+  PI,
+  TAU,
+  clamp,
+  colors,
+  ctx,
+  dist,
+  eye,
+  inBuy,
+  keys,
+  point,
+  sides,
+  state,
+} from '../core/Context.js';
+import { touchEnabled } from '../core/MobileControls.js';
 import { nearDrop, spot } from '../core/ObjectPool.js';
 import { clear } from '../core/Physics.js';
-import { callout } from '../maps/TacticalMap.js';
+import { callout, nearDoor } from '../maps/TacticalMap.js';
 import { canAct, dossier, objectiveLabel, operationMarkers } from '../missions/MissionManager.js';
 import { weaponArt } from './BuyMenu.js';
 import { drawRadar } from './Radar.js';
@@ -81,21 +96,34 @@ function paintHud(p, dt) {
     c.stroke();
     c.restore();
   }
+  if (p.suppression > 0.01) {
+    let q = c.createRadialGradient(x, y, h * 0.1, x, y, h * 0.72);
+    q.addColorStop(0, '#0000');
+    q.addColorStop(1, 'rgba(31,25,20,' + p.suppression * 0.87 + ')');
+    rect(0, 0, w, h, q);
+  }
   if (state.zoom) {
-    let r = Math.min(x, y) * 0.95;
-    c.fillStyle = '#040506';
-    c.beginPath();
-    c.rect(0, 0, w, h);
-    c.arc(x, y, r, 0, TAU);
-    c.fill('evenodd');
-    line(x - r, y, x + r, y, '#121212', 1.3);
-    line(x, y - r, x, y + r, '#121212', 1.3);
-    for (let i = -10; i <= 10; i++) {
-      line(x + 20 * i, y - 3, x + 20 * i, y + 3, '#111');
-      line(x - 3, y + 20 * i, x + 3, y + 20 * i, '#111');
+    let r = h * 0.331;
+    const glass = c.createRadialGradient(x, y, r * 0.61, x, y, r);
+    glass.addColorStop(0, '#00698d00');
+    glass.addColorStop(0.92, '#1a444536');
+    glass.addColorStop(1, '#071920b0');
+    circle(x, y, r, glass);
+    if (state.zoom !== 3) {
+      line(x - r, y, x + r, y, '#121212', 1.1);
+      line(x, y - r, x, y + r, '#121212', 1.1);
+      for (let i = -8; i <= 8; i++) {
+        let k = r * i * 0.098;
+        line(x + k, y - 3, x + k, y + 3, '#111');
+        line(x - 3, y + k, x + 3, y + k, '#111');
+      }
+    } else {
+      circle(x, y, 8, '#ef473238');
+      line(x - 36, y, x - 12, y, '#561e1999', 1.6);
+      line(x + 12, y, x + 36, y, '#561e1999', 1.6);
     }
-    circle(x, y, 1.6, '#eb4e22');
-    label(state.zoom === 3 ? '1,5×' : state.zoom === 1 ? '2,5×' : '6×', x + 31, y + r - 42, 15);
+    circle(x, y, 2, '#ff3826');
+    label(state.zoom === 3 ? '1,5×' : state.zoom === 1 ? '2,5×' : '6×', x, y + r - 22, 14);
   } else if (p.hp) {
     const n = +$('size').value,
       r = 4 + p.speed * 1.67 + p.chain * 0.69 + (p.ground ? 0 : 13),
@@ -126,21 +154,32 @@ function paintHud(p, dt) {
     if (s.z > 1 || s.z < 0 || Math.abs(s.x) > 0.99 || Math.abs(s.y) > 0.99) continue;
     if (a.side !== state.me.side) {
       if (!state.flashWhite) spot(a);
+      if (a.glint > state.now && !a.blind && state.missionId === 5) {
+        const pos = eye(a).project(state.camera),
+          gx = x + pos.x * x,
+          gy = y - pos.y * y;
+        let q = c.createRadialGradient(gx, gy, 0, gx, gy, 11);
+        q.addColorStop(0, 'white');
+        q.addColorStop(0.23, '#ffedbd');
+        q.addColorStop(1, '#ffc28400');
+        circle(gx, gy, 11, q);
+        line(gx - 12, gy, gx + 12, gy, '#fffadfa3');
+      }
       continue;
     }
     if (state.zoom) continue;
     const u = x + s.x * x,
       v = y - s.y * y;
-    if (u < 224 && v < 275) continue;
+    if ((u < 224 && v < 275) || (Math.abs(u - x) < 57 && Math.abs(v - y) < 30)) continue;
     label(a.name + ' · ' + Math.ceil(a.hp), u, v - 14, 15, tone);
-    label('▼', u, v, 12, tone);
+    label('◇', u, v, 12, tone);
   }
 
   drawRadar(p, calloutName, tone, white, c, rect, label, circle, line);
   const secs = Math.max(0, Math.ceil(state.bomb.planted ? state.bomb.left : state.clock)),
     time = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
   rect(x - 140, 18, 280, 54);
-  rect(x - 72, 72, 144, 24, '#111820b0');
+  rect(x - 159, 72, 318, 24, '#111820b0');
   label(objectiveLabel(), x, 84, 12, '#dee6ee', 'center', 'Mono');
   label(time, x, 44, 32, state.bomb.planted || secs < 15 ? '#ff6141' : white);
   for (let s of [0, 1]) {
@@ -149,28 +188,92 @@ function paintHud(p, dt) {
     rect(x + sign * 138 - 2, 18, 4, 54, colors[s]);
     label(sides[s], x + sign * 110, 39, 20, colors[s]);
     label(
-      state.missionId === 10 ? state.objectiveState.kills[s] : state.score[s],
+      state.missionId === 10 ? Math.floor(state.objectiveState.points[s]) : state.score[s],
       x + sign * 65,
       39,
       31,
       colors[s],
     );
-    const n = state.players.filter((a) => a.hp && a.side === s).length;
-    for (let i = 0; i < state.squad; i++)
-      rect(u - 35 + (i * 70) / state.squad, 59, 56 / state.squad, 4, i < n ? colors[s] : '#ffffff2b');
+    const team = state.players.filter((a) => a.side === s && !a.dormant);
+    team.forEach((a, i) => {
+      const xx = x + sign * (155 + i * 25);
+      rect(xx - 11, 23, 22, 31, '#111a26d8');
+      if (a.hp) {
+        circle(xx, 33, 4.9, colors[s]);
+        rect(xx - 7, 39, 14, 7, colors[s]);
+        rect(xx - 7, 48, 14 * Math.min(a.hp / 100, 1), 2, '#ecf4ff');
+      } else label('×', xx, 38, 23, '#9fa3a9');
+    });
+  }
+  const R = state.objectiveState;
+  if (state.missionId === 4)
+    for (let k = 0; k < 3; k++)
+      rect(x - 77 + 52 * k, 96, 50, 4, k <= R.alerts ? ['#5bdead', '#ffc063', '#f45347'][R.alerts] : '#fff3');
+  if ([7, 10, 3].includes(state.missionId) && Math.abs(R.hold) > 0.01) {
+    rect(x - 90, 96, 180, 4);
+    rect(
+      x - 90,
+      96,
+      (180 * Math.abs(R.hold)) / (state.missionId === 3 ? 3 : state.missionId === 7 ? 8 : 5),
+      4,
+      R.hold < 0 ? colors[0] : orange,
+    );
+  }
+  if (state.missionId === 6)
+    label(
+      R.cases
+        .map(
+          (a, i) =>
+            'T' +
+            (i + 1) +
+            ' ' +
+            (a.done ? '✓' : a.carrier ? 'EM MÃOS' : Math.ceil(dist(state.me, a.pos)) + ' m'),
+        )
+        .join('     '),
+      x,
+      110,
+      14,
+      '#ffca82',
+      'center',
+      'Mono',
+    );
+  if (state.me.hp && state.players.filter((a) => a.side === state.side && a.hp).length === 1)
+    label(
+      'CLUTCH   1 × ' + state.players.filter((a) => a.side !== state.side && a.hp).length,
+      x,
+      132,
+      19,
+      orange,
+    );
+  const bearing = Math.round(((((-p.yaw * 180) / PI) % 360) + 360) % 360);
+  rect(x - 142, h - 48, 284, 32);
+  label(
+    ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(bearing / 45) % 8] +
+      '  ' +
+      bearing +
+      '°    /    ' +
+      calloutName,
+    x,
+    h - 31,
+    16,
+  );
+  if (R.until > state.now && !state.zoom) {
+    rect(x - 205, h - 166, 410, 25, '#0c1822db');
+    label('RÁDIO    ' + R.comms, x, h - 153, 14, '#9fd6f9');
   }
   if (state.bomb.planted) {
     rect(x - 96, 100, 192, 27, '#9d281adc');
     label('C4 ATIVA   /   ' + (state.bomb.site ? 'B' : 'A'), x, 113, 17);
   }
   if ($('showfps').checked && state.fps > 0) {
-    rect(w - 99, 11, 81, 23, '#0a1019b0');
-    label(state.fps + ' FPS', w - 28, 23, 13, '#d2ffda', 'right', 'Mono');
+    const fx = touchEnabled() ? w - 292 : w - 99;
+    rect(fx, 11, 81, 23, '#0a1019b0');
+    label(state.fps + ' FPS', fx + 71, 23, 13, '#d2ffda', 'right', 'Mono');
   }
   let j = 0;
   for (let a of state.feed)
     if (a.until > state.now) {
-      const top = 41 + j++ * 33;
+      const top = (touchEnabled() ? 83 : 41) + j++ * 33;
       rect(w - 303, top, 282, 28, '#10151de0');
       rect(w - 303, top, 3, 28, a.color);
       label(a.from, w - 289, top + 14, 17, a.color, 'left');
@@ -208,6 +311,15 @@ function paintHud(p, dt) {
   rect(27, h - 92, 245, 64);
   rect(27, h - 92, 4, 64, tone);
   rect(27, h - 129, 122, 33);
+  rect(28, h - 34, 243, 3, '#1e3037');
+  rect(28, h - 34, (243 * p.stamina) / 100, 3, mint);
+  const cy = h - 65 + (p.duck > 0.5 ? 6 : 0),
+    cx = 140;
+  circle(cx, cy - 11, 3.1, mint);
+  line(cx, cy - 6, cx - 2, cy + 1, mint, 2);
+  line(cx - 2, cy + 1, cx + 4, cy + (p.duck > 0.5 ? 1 : 8), mint, 2);
+  line(cx + 4, cy + (p.duck > 0.5 ? 1 : 8), cx + 4, h - 54, mint, 2);
+  line(cx - 2, cy + 1, cx - 6, h - 54, mint, 2);
   label('$ ' + state.me.money, 41, h - 112, 21, mint, 'left', 'Mono');
   for (let i = 0; i < 2; i++) {
     let a = i ? p.armor : p.hp,
@@ -245,6 +357,8 @@ function paintHud(p, dt) {
   );
   if (hasRounds(g)) {
     label(ammo.ammo, w - 117, h - 64, 36, ammo.ammo <= 4 ? '#ff9568' : white, 'right');
+    for (let j = 0; j < Math.min(8, Math.ceil(ammo.reserve / g.mag)); j++)
+      rect(w - 52 - j * 7, h - 46, 4, 10, j * g.mag + g.mag > ammo.reserve ? '#8294a6' : white);
     label('/ ' + ammo.reserve, w - 105, h - 60, 18, '#c5cbd3', 'left', 'Mono');
   }
   label(
@@ -283,6 +397,7 @@ function paintHud(p, dt) {
       i === p.slot ? '#15191c' : p.bag[i] ? '#fff' : '#858c94',
     );
   }
+  if (p.bag[7]) label('7 • M72', w - 78, h - 146, 16, orange);
   if (p.helmet || p.kit) {
     rect(154, h - 129, 118, 33);
     label(
@@ -310,6 +425,7 @@ function paintHud(p, dt) {
     label('C4', bx + 28, h - 112, 21);
   }
   function banner(msg, yy, color = white) {
+    if (touchEnabled() && yy >= h - 78) yy = h - 127;
     c.font = '600 17px UI';
     let a = c.measureText(msg).width + 44;
     rect(x - a / 2, yy - 19, a, 38, '#10151de2');
@@ -321,11 +437,16 @@ function paintHud(p, dt) {
       const uv = point(pos, 1.34).project(state.camera);
       if (uv.z < 0 || uv.z > 1 || Math.abs(uv.x) > 0.9 || Math.abs(uv.y) > 0.84) continue;
       const px = x + uv.x * x,
-        py = y - uv.y * y;
+        py = y - uv.y * y - (Math.abs(uv.x) < 0.17 && Math.abs(uv.y) < 0.15 ? 68 : 0);
       rect(px - 59, py - 13, 118, 26);
       label(txt + ' · ' + Math.ceil(dist(p, pos)) + ' m', px, py, 14, '#ffca82');
     }
-  if (state.frozen > 0) banner('Início em ' + Math.ceil(state.frozen), h * 0.31);
+  if (state.frozen > 0)
+    banner(
+      (state.missionId === 7 && state.round > 1 ? 'Próxima onda em ' : 'Início em ') +
+        Math.ceil(state.frozen),
+      h * 0.31,
+    );
   if (state.noticeTime > state.now && state.phase === 'live') banner(state.notice, 148, tone);
   if (!state.me.hp)
     banner(
@@ -344,24 +465,36 @@ function paintHud(p, dt) {
   } else if (canAct(state.me))
     banner(
       state.side
-        ? 'Segure E para plantar a C4'
-        : 'Segure E para desarmar a C4 em ' + durationFor(state.me) + ' s',
+        ? 'Segure F para plantar a C4'
+        : 'Segure F para desarmar a C4 em ' + durationFor(state.me) + ' s',
       h - 74,
     );
   else if (
-    state.missionId === 5 &&
+    state.missionId === 6 &&
     !state.side &&
     state.objectiveState.cases.some(
       (a) => !a.done && !a.carrier && dist(state.me, a.pos) < 1.6 && Math.abs(state.me.y - a.pos.y) < 0.94,
     )
   )
-    banner('[ E ]   Recolher maleta', h - 64, mint);
-  else if (nearDrop()) banner('[ E ]    Recolher ' + guns[nearDrop().w.id].name, h - 61, mint);
-  else if (inBuy() && state.phase === 'live')
+    banner('[ F ]   Recolher alvo', h - 64, mint);
+  else if (nearDoor(state.me))
     banner(
-      state.missionId === 10
-        ? '[ B ]    Arsenal livre'
-        : '[ B ]    Comprar equipamento    •    ' + Math.ceil(22 - state.elapsed) + ' s',
+      nearDoor(state.me).locked
+        ? 'Trancada  /  Rompa a madeira com disparos'
+        : nearDoor(state.me).open
+          ? '[ F ]  Fechar porta'
+          : '[ F ]  Abrir porta',
+      h - 65,
+      mint,
+    );
+  else if (nearDrop()) banner('[ F ]    Recolher ' + guns[nearDrop().w.id].name, h - 61, mint);
+  else if (!touchEnabled() && inBuy() && state.phase === 'live')
+    banner(
+      state.missionId === 7 && state.round > 1
+        ? '[ B ]    Reabastecer entre ondas'
+        : state.missionId === 10
+          ? '[ B ]    Arsenal livre'
+          : '[ B ]    Comprar equipamento    •    ' + Math.ceil(22 - state.elapsed) + ' s',
       h - 61,
       '#ffc490',
     );
@@ -388,6 +521,12 @@ function paintHud(p, dt) {
     }
   }
   if (keys.has('Tab')) {
+    c.save();
+    if (touchEnabled()) {
+      c.translate(x, y - 18);
+      c.scale(0.76, 0.76);
+      c.translate(-x, -y);
+    }
     const l = x - 335,
       t = y - 246;
     rect(l, t, 670, 492, '#0c1119f7');
@@ -409,7 +548,7 @@ function paintHud(p, dt) {
       );
       if (s === state.side) label('$ ' + all, l + 399, top + 2, 15, mint, 'center', 'Mono');
       label(
-        (state.missionId === 10 ? state.objectiveState.kills[s] : state.score[s]) + ' PTS',
+        (state.missionId === 10 ? Math.floor(state.objectiveState.points[s]) : state.score[s]) + ' PTS',
         l + 618,
         top + 2,
         16,
@@ -434,9 +573,39 @@ function paintHud(p, dt) {
         label(a.deaths, l + 618, b, 17);
       }
     }
+    c.restore();
   }
   if (state.flashWhite > 0)
     rect(0, 0, w, h, 'rgba(255,255,255,' + clamp(state.flashWhite * 0.78, 0, 1) + ')');
 }
+function showGrade() {
+  const r = state.assessment,
+    acc = r.hits / Math.max(1, r.shots),
+    hs = r.heads / Math.max(1, r.hits),
+    time = r.saved / state.round;
+  const won = state.missionId === 7 ? !state.score[1] : state.score[state.side] > state.score[1 - state.side];
+  const total = Math.round(
+    35 * Math.min(acc / 0.56, 1) +
+      20 * Math.min(hs / 0.44, 1) +
+      20 * time +
+      25 * Math.max(0, 1 - r.hurt / (state.round * 145)),
+  );
+  const rank = won && total >= 83 ? 'S' : won && total >= 68 ? 'A' : total >= 47 ? 'B' : 'C';
+  $('grade').innerHTML =
+    '<strong>' +
+    rank +
+    '</strong><div>AVALIAÇÃO TÁTICA · ' +
+    total +
+    ' / 100<br>Precisão ' +
+    Math.round(acc * 100) +
+    '%　·　Cabeça ' +
+    r.heads +
+    '<br>' +
+    (state.missionId === 10 ? 'Tempo ao dominar ' : 'Tempo restante ') +
+    Math.round(time * 100) +
+    '%　·　Dano sofrido ' +
+    r.hurt +
+    '</div>';
+}
 
-export { paintHud };
+export { paintHud, showGrade };

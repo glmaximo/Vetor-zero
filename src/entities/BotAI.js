@@ -1,259 +1,412 @@
 import { sound } from '../audio/SpatialAudio.js';
-import {
-  V,
-  angle,
-  clamp,
-  dist,
-  eye,
-  lerp,
-  point,
-  polar,
-  rnd,
-  sites,
-  solids,
-  spawns,
-  state,
-} from '../core/Context.js';
+import { skills } from '../config/settings.js';
+import { V, angle, clamp, dist, eye, lerp, point, polar, rnd, sites, state } from '../core/Context.js';
 import { launchCanister, spot } from '../core/ObjectPool.js';
-import { clear, floorAt, gravity, move, trace } from '../core/Physics.js';
+import { accelerate, clear, floorAt, gravity, localBoxes, move, trace } from '../core/Physics.js';
 import { steps } from './Player.js';
-import { canAct, interact, permitted, tryCase } from '../missions/MissionManager.js';
+import { callout, nearDoor, toggleDoor } from '../maps/TacticalMap.js';
+import { canAct, carrying, interact, permitted } from '../missions/MissionManager.js';
 import { durationFor, guns, sideAllowed } from '../weapons/WeaponCatalog.js';
 import { cooldown, equip, gun, reload, shot } from '../weapons/WeaponSystem.js';
-// Grafo de navegação em grade. Campo de distâncias por destino, com cache limitado.
-const N = 99,
-  cell = 0.65,
-  nodes = new Array(N * N),
-  fields = new Map(),
-  dirs = [1, -1, N, -N, 1 + N, -1 + N, 1 - N, -1 - N];
+// Dois planos de navegação em grade. As escadas conectam as cotas dos pisos.
+const N = 163,
+  layer = N * 223,
+  nodes = new Array(2 * layer),
+  dirs = [1, N, N - 1, N + 1];
+function nodeId(x, z) {
+  return (Math.round(z) + 111) * N + Math.round(x) + 81;
+}
 function initNav() {
   nodes.fill(null);
-  fields.clear();
-  const walls = solids.filter((b) => !b.broken && b.base < 1.78);
-  for (let j = 1; j < N - 1; j++)
-    for (let i = 1; i < N - 1; i++) {
-      const x = (i - 49) * cell,
-        z = (j - 49) * cell;
-      if (
-        Math.abs(x) > 31 ||
-        Math.abs(z) > 29 ||
-        walls.some((b) => x > b.x0 - 0.48 && x < b.x1 + 0.48 && z > b.z0 - 0.48 && z < b.z1 + 0.48)
-      )
-        continue;
-      const id = j * N + i;
-      nodes[id] = { id, x, z, y: floorAt(x, z), links: [] };
+  for (let z = -109; z <= 109; z++)
+    for (let x = -79; x <= 79; x++) {
+      const list = localBoxes(x, z);
+      const put = (y, id) => {
+        for (const b of list)
+          if (
+            !b.broken &&
+            !b.door &&
+            b.top > y + 0.15 &&
+            b.base < y + 1.82 &&
+            x > b.x0 - 0.43 &&
+            x < b.x1 + 0.43 &&
+            z > b.z0 - 0.43 &&
+            z < b.z1 + 0.43
+          )
+            return;
+        nodes[id] = { id, x, z, y, links: [] };
+      };
+      let i = nodeId(x, z);
+      put(floorAt(x, z), i);
+      for (let b of list)
+        if (b.deck && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && b.top - floorAt(x, z) > 0.1)
+          put(b.top, i + layer);
     }
-  for (let n of nodes)
+  for (const n of nodes)
     if (n)
-      for (let d of dirs) {
-        const q = nodes[n.id + d];
-        if (!q || Math.abs(n.y - q.y) > 0.33) continue;
-        if (
-          Math.abs(d) !== 1 &&
-          Math.abs(d) !== N &&
-          (!nodes[n.id + Math.sign(d) * N] || !nodes[n.id + d - Math.sign(d) * N])
-        )
-          continue;
-        n.links.push(q.id);
-      }
+      for (let d of dirs)
+        for (let l of [0, layer]) {
+          const q = nodes[(n.id % layer) + d + l];
+          if (!q || Math.abs(n.y - q.y) > 0.64) continue;
+          if (d > N - 2 && d !== N) {
+            const flat = (a) => [nodes[a], nodes[a + layer]].some((u) => u && Math.abs(u.y - n.y) < 0.65);
+            if (!flat((n.id % layer) + N) || !flat((n.id % layer) + d - N)) continue;
+          }
+          n.links.push(q.id);
+          q.links.push(n.id);
+        }
 }
 function nearest(p) {
-  const center = (Math.round(p.z / cell) + 49) * N + Math.round(p.x / cell) + 49;
-  if (nodes[center]) return nodes[center];
-  let best = Infinity,
+  let id = nodeId(p.x, p.z),
+    best = Infinity,
     r;
-  for (let i of nodes)
-    if (i) {
-      let t = (p.x - i.x) ** 2 + (p.z - i.z) ** 2;
-      if (t < best) {
-        best = t;
-        r = i;
-      }
-    }
-  return r;
-}
-function route(p, goal) {
-  const target = nearest(goal),
-    start = nearest(p);
-  let cost = fields.get(target.id);
-  if (!cost) {
-    cost = new Int16Array(nodes.length).fill(32000);
-    cost[target.id] = 0;
-    const q = [target.id];
-    for (let j = 0; j < q.length; j++) {
-      let u = q[j];
-      for (let v of nodes[u].links)
-        if (cost[v] > cost[u] + 1) {
-          cost[v] = cost[u] + 1;
-          q.push(v);
+  for (let d = 0; d <= 12 && best > (d - 0.6) ** 2; d++)
+    for (let i = -d; i <= d; i++)
+      for (let j = -d; j <= d; j++) {
+        if (d && Math.abs(i) !== d && Math.abs(j) !== d) continue;
+        for (let l of [0, layer]) {
+          let k = nodes[id + l + i + j * N];
+          if (!k) continue;
+          let v = (p.x - k.x) ** 2 + (p.z - k.z) ** 2 + 2 * ((p.y || 0) - k.y) ** 2;
+          if (v < best) {
+            best = v;
+            r = k;
+          }
         }
-    }
-    if (fields.size >= 80) fields.delete(fields.keys().next().value);
-    fields.set(target.id, cost);
-  }
-  let a = start,
-    path = [];
-  for (let i = 0; i < 155 && a !== target; i++) {
-    let best = Infinity,
-      next = null;
-    for (let j of a.links) {
-      let b = nodes[j],
-        score = cost[j] + 0.012 * dist(b, target) + 0.05 * dist(b, a);
-      if (cost[j] < cost[a.id] && score < best) {
-        next = b;
-        best = score;
       }
+  return r || nodes[nodeId(0, 0)];
+}
+// A* com fila binária, custos e predecessores reusados. Sem busca global a cada quadro.
+const searchCost = new Float32Array(nodes.length),
+  parents = new Uint32Array(nodes.length),
+  visited = new Uint32Array(nodes.length),
+  heap = [];
+
+function route(p, goal) {
+  const start = nearest(p),
+    target = nearest(goal),
+    path = [];
+  state.generation++;
+  heap.length = 0;
+  function push(n, cost, prev) {
+    const rank = cost + 1.09 * dist(n, target) + 0.8 * Math.abs(n.y - target.y);
+    searchCost[n.id] = cost;
+    parents[n.id] = prev;
+    visited[n.id] = state.generation;
+    let k = heap.length;
+    while (k && heap[(k - 1) >> 1].rank > rank) {
+      heap[k] = heap[(k - 1) >> 1];
+      k = (k - 1) >> 1;
     }
-    if (!next) break;
-    path.push(next);
-    a = next;
+    heap[k] = { n, rank };
   }
-  return path;
+  push(start, 0, start.id);
+  while (heap.length) {
+    let n = heap[0].n,
+      last = heap.pop(),
+      j = 0;
+    if (n === target) {
+      let i = n.id;
+      while (i !== start.id) {
+        path.push(nodes[i]);
+        i = parents[i];
+      }
+      return path.reverse();
+    }
+    if (heap.length) {
+      while (j * 2 + 1 < heap.length) {
+        let a = j * 2 + 1;
+        if (a + 1 < heap.length && heap[a + 1].rank < heap[a].rank) a++;
+        if (heap[a].rank >= last.rank) break;
+        heap[j] = heap[a];
+        j = a;
+      }
+      heap[j] = last;
+    }
+    for (let id of n.links) {
+      let q = nodes[id],
+        cost = searchCost[n.id] + (q.x === n.x || q.z === n.z ? 1 : 1.414);
+      if (visited[id] !== state.generation || searchCost[id] > cost + 0.001) push(q, cost, n.id);
+    }
+  }
+  return [];
 }
 function coverPoint(p, u) {
   const e = eye(u),
     near = nearest(p).id;
   let best = Infinity,
     q;
-  for (let i = -4; i <= 4; i++)
-    for (let j = -4; j <= 4; j++) {
-      if (!i && !j) continue;
-      const k = nodes[near + 2 * (i + N * j)];
-      if (!k) continue;
-      let score = dist(k, p) - dist(k, u) * 0.11;
-      if (score < best && !clear(e, point(k, 1.05), false)) {
+  for (let i = -6; i <= 6; i++)
+    for (let j = -6; j <= 6; j++) {
+      let k = nodes[near + i + N * j];
+      if (!k || Math.abs(k.y - p.y) > 1 || dist(k, p) < 1.3) continue;
+      let score = dist(k, p) + Math.abs((k.x - p.x) * Math.sin(p.yaw) + (k.z - p.z) * Math.cos(p.yaw)) * 0.65;
+      if (score < best && !clear(e, point(k, 1), false)) {
         best = score;
         q = k;
       }
     }
-  return q;
+  return (
+    q ||
+    nearest(V(p.x + Math.cos(p.yaw) * (p.i % 2 ? 3 : -3), p.y, p.z - Math.sin(p.yaw) * (p.i % 2 ? 3 : -3)))
+  );
+}
+function announce(text, ttl = 3) {
+  const r = state.objectiveState;
+  if (!r) return;
+  r.comms = text;
+  r.until = state.now + ttl;
+}
+function heardEvent(source, range, pos = point(source)) {
+  for (const u of state.players) {
+    if (
+      u === state.me ||
+      !u.hp ||
+      u.side === source.side ||
+      u.target ||
+      dist(u, pos) > range ||
+      u.blind > 0.5
+    )
+      continue;
+    const d = dist(u, pos);
+    if (d > range * 0.62 && !clear(eye(u), point(pos, 1), false)) continue;
+    const drift = 0.035 * d;
+    u.heard = point(pos).add(V(rnd(-drift, drift), 0, rnd(-drift, drift)));
+    u.attention = state.now + 2.55;
+    if (state.now > u.lastNoise) {
+      u.lastNoise = state.now + 0.84;
+      u.routeTime = 0;
+    }
+  }
 }
 function botGoal(p) {
-  const i = p.i % state.squad,
-    extra = missionGoal(p, i);
-  if (extra) return extra;
-  const center = sites[p.choice],
-    s = p.choice ? 1 : -1;
+  const R = state.objectiveState,
+    i = p.i % state.squad,
+    t = p.side,
+    flank = i % 2 ? 1 : -1;
+  p.mode = 'avanço';
+  if (p.peek && p.peekUntil > state.now) return p.peek;
+  if (p.vip) return R.exit;
+  if (state.missionId === 9 && t) {
+    const v = R.vip;
+    p.scanDir = V(v.x + flank * 6, v.y, v.z + (i < 2 ? -16 : 12));
+    return V(v.x + flank * (i < 2 ? 1.15 : 2.3), v.y, v.z + (i < 2 ? -3 : 3));
+  }
+  if (state.missionId === 5) {
+    if (!p.target && state.now > p.shifting) {
+      p.shifting = state.now + rnd(1.6, 3.7);
+      p.anchor.x = [-3, 0, 3][Math.floor(Math.random() * 3)];
+      p.routeTime = 0;
+    }
+    p.scanDir = V(0, 7, -p.anchor.z);
+    return p.anchor;
+  }
+  if (state.missionId === 3 && t) return p.anchor;
   if (state.bomb.planted) {
-    if (!p.side) {
-      p.mode = 'desarmar';
-      return state.bomb.pos;
+    if (!t) {
+      if (state.missionId === 2 && state.me.hp && state.bomb.left > 12) {
+        p.scanDir = state.bomb.pos;
+        return [V(36, 4, -71), V(30, 4, -76), V(40, 4, -73), V(46, 0, -76), V(38, 4, -68)][i];
+      }
+      if (!state.bomb.defuser || state.bomb.defuser === p) return state.bomb.pos;
+      return V(state.bomb.pos.x + flank * 2, state.bomb.pos.y, state.bomb.pos.z + 2);
     }
-    p.mode = 'proteger';
-    return V(state.bomb.pos.x + [-2, 1, 3, -3, 1][i], 0, state.bomb.pos.z + [-2, -3, 0, 1, 3][i]);
+    if (state.missionId === 2) return p.anchor;
+    p.scanDir = V(state.bomb.pos.x, 0, -69);
+    return V(state.bomb.pos.x + flank * (i + 1), state.bomb.pos.y, state.bomb.pos.z - 3 + i);
   }
-  if (p.side && !state.bomb.owner && state.bomb.pos) {
-    p.mode = 'recuperar';
-    return state.bomb.pos;
+  if (t && !state.bomb.owner && state.bomb.pos) return state.bomb.pos;
+  if (
+    !p.sniper &&
+    p.attention > state.now &&
+    p.heard &&
+    p !== state.bomb.owner &&
+    (state.level >= 2 || state.now - p.lastTrade < 2)
+  ) {
+    p.mode = 'interceptação';
+    return V(p.heard.x + (i % 2 && dist(p, p.heard) > 7 ? flank * 5 : 0), p.heard.y, p.heard.z);
   }
-  if (p.attention > state.now && p.heard && p !== state.bomb.owner) {
-    p.mode = 'buscar';
-    return p.heard;
-  }
-  if (!p.side) {
-    if (i === 0 && state.elapsed < 14) {
-      p.mode = 'patrulhar';
-      return V(-2.8, 0, -3.6);
+  switch (state.missionId) {
+    case 3:
+      return V(-18 + flank * (i + 1), 0, -10);
+    case 4:
+      if (t)
+        return V(
+          p.anchor.x + flank * 6 * Math.sin(state.elapsed * 0.18 + i),
+          0,
+          p.anchor.z + 5 * Math.cos(state.elapsed * 0.18),
+        );
+      return dist(p, state.me) > 8 ? V(state.me.x + flank * 2, state.me.y, state.me.z + 2) : point(p);
+    case 6:
+      if (t) {
+        if (p.intercept) return p.intercept;
+        p.scanDir = V(p.anchor.x, 0, -68);
+        return p.anchor;
+      }
+      return V(state.me.x + flank * (i + 1), state.me.y, state.me.z + (carrying(state.me) ? -2 : 3));
+    case 7:
+      if (t) return p.sniper && state.elapsed < 27 ? p.anchor : sites[1];
+      p.scanDir = V(i % 2 ? 36 : 46, 4, i % 2 ? -70 : -86);
+      return p.anchor;
+    case 9:
+      return V(flank * (i * 4 + 1), 0, state.elapsed < 12 ? -31 : state.elapsed < 45 ? -19 : 4);
+    case 10: {
+      if (t !== state.side && i >= 4 && state.elapsed > 15) {
+        const fav = R.history.indexOf(Math.max(...R.history));
+        p.scanDir = V((fav - 1) * 27, 0, state.side ? 100 : -100);
+        return V((fav - 1) * 24 + flank * 4, 0, R.zone.z + (state.side ? 1 : -1) * 13);
+      }
+      return V(R.zone.x + flank * (i % 4), R.zone.y, R.zone.z + Math.floor(i / 2));
     }
-    const a = i === 0 ? state.plan : i % 2,
-      d = a ? 1 : -1;
-    p.mode = 'patrulhar';
-    if (state.elapsed < 9 || i === 1 || i === 2) return V(d * (i < 3 ? 19 : 25.7), 0, i < 3 ? -6.8 : -3.5);
-    const run = Math.floor((state.elapsed + i * 1.6) / 8) % 3;
-    return V(d * (run === 0 ? 15 : run === 1 ? 20 : 23), 0, run === 0 ? -2 : run === 1 ? 6 : -9);
   }
-  p.mode = 'avançar';
-  if (i === 2 && !p.way && p !== state.bomb.owner) {
-    if (p.z < 0.22 || state.elapsed > 15) p.way = true;
-    else return V(-3.83, 0, -0.9);
+  if (!t) {
+    const site = sites[i % 2],
+      other = i > 1;
+    p.scanDir = V(site.x + (other ? 10 : 0), site.y, other ? -86 : -68);
+    if (state.elapsed > 70 && i === 4) return V(8, 0, -37);
+    return V(site.x + (other ? 5 : -2.5), site.y, other ? -89 : -83);
   }
-  if (i !== 2 && !p.way) {
-    if (p.z < 12.1 || state.elapsed > 21) p.way = true;
-    else return V(s * 20.2, 0, 10.45);
+  const center = sites[p.choice];
+  if (state.missionId === 1) {
+    if (i === 4 && p !== state.bomb.owner && state.elapsed < 51) {
+      p.scanDir = V(center.x, 0, 11);
+      return V(center.x, 0, -36);
+    }
+    if (!R.exec || state.now < R.exec) return V(center.x + [-2, 0, 2, 4, 6][i], 0, -54);
+    if (i === 3 && p !== state.bomb.owner && state.now < R.exec + 6) return V(center.x + 8, 0, -61);
   }
-  if (p === state.bomb.owner) return center;
-  return V(center.x + s * [-1, 1, 4, -1, 2][i], 0, center.z + [-4, -5, -3, 1, 4][i]);
+  return p === state.bomb.owner ? center : V(center.x + flank * (i + 1), center.y, center.z + 2);
+}
+function tacticalThrow(p, id, target, loft = 0) {
+  const a = p.bag[4],
+    j = a.indexOf(id);
+  if (j < 0 || state.now < p.utility || p.action || p.swap || p.blind || p.reload) return false;
+  const origin = eye(p),
+    d = dist(p, target),
+    pitch = clamp((d - 12) * 0.04 + (target.y - p.y) / Math.max(5, d) + loft, -0.84, 0.52);
+  const aim = polar(Math.atan2(p.x - target.x, p.z - target.z), pitch);
+  if (trace(origin, aim, 2).t < 1.48 || !launchCanister(p, id, aim)) return false;
+  a.splice(j, 1);
+  p.swap = 0.42;
+  p.utility = state.now + 3.6;
+  if (p.side === state.side && state.now > state.objectiveState.until)
+    announce(p.name + '  /  ' + guns[id].name + ' em ' + callout(target));
+  return true;
+}
+function utilityPlan(p) {
+  if (!p.bag[4].length || p.utility > state.now || !p.ground || p.vip) return;
+  const i = p.i % state.squad,
+    site = state.bomb.pos || sites[p.choice],
+    d = dist(p, site),
+    r = state.objectiveState;
+  if (
+    state.missionId === 1 &&
+    p.side &&
+    i < 4 &&
+    r.exec &&
+    !p.execTool &&
+    state.now < r.exec &&
+    state.now >= r.exec - (i % 2 ? 2.7 : 1.9)
+  ) {
+    p.execTool = tacticalThrow(p, i % 2 ? 'smoke' : 'flash', site, i % 2 ? -0.3 : 0.1);
+    return;
+  }
+  if (state.missionId === 9 && p.side && p.target && i === 3) {
+    tacticalThrow(p, 'smoke', V(r.vip.x, r.vip.y, r.vip.z - 9), -0.48);
+    return;
+  }
+  if (state.missionId === 7 && p.side && dist(p, sites[1]) < 27 && dist(p, sites[1]) > 6) {
+    tacticalThrow(p, p.bag[4][0], sites[1], state.round === 5 ? 0.08 : -0.3);
+    return;
+  }
+  if (state.level < 2) return;
+  if (
+    !p.target &&
+    d > 3 &&
+    d < 14 &&
+    ((state.bomb.planted && !p.side) || p === state.bomb.owner) &&
+    tacticalThrow(p, 'smoke', site, -0.29)
+  )
+    return;
+  if (
+    !p.target &&
+    p.mark &&
+    state.now - p.seen > 0.45 &&
+    state.now - p.seen < 3 &&
+    dist(p, p.mark) > 5 &&
+    dist(p, p.mark) < 20
+  ) {
+    if (!tacticalThrow(p, p.side ? 'molotov' : 'inc', p.mark, -0.21)) tacticalThrow(p, 'he', p.mark, -0.16);
+    return;
+  }
+  if (!p.target && p.heard && p.attention > state.now && dist(p, p.heard) > 7 && dist(p, p.heard) < 17)
+    tacticalThrow(p, 'flash', p.heard, 0.09);
+}
+function perceive(p, from, profile) {
+  p.think = rnd(0.065, 0.106);
+  let v = null,
+    min = p.sniper || guns[p.id].optic === 6 ? 235 : guns[p.id].cat === 2 ? 108 : 60;
+  if (p.blind < 0.38)
+    for (let u of state.players) {
+      if (u.side === p.side || !u.hp || u.safeUntil > state.now) continue;
+      const d = dist(u, p);
+      if (state.missionId === 4 && state.objectiveState.alerts < 2 && d > (p.side ? 19 : 14)) continue;
+      if (d > min || Math.abs(angle(p.yaw, Math.atan2(p.x - u.x, p.z - u.z))) > (d < 3 ? 2.3 : 1.35))
+        continue;
+      if (clear(from, eye(u)) || clear(from, point(u, 1.13 - u.duck * 0.42))) {
+        min = d;
+        v = u;
+      }
+    }
+  if (v !== p.target) {
+    p.target = v;
+    p.burst = 0;
+    p.glint = p.scopeReady = 0;
+    p.react = state.now + profile.reaction * rnd(0.89, 1.13);
+    if (v && p.side === state.side && state.now > state.objectiveState.until)
+      announce(p.name + '  /  Contato em ' + callout(v) + '!');
+  }
+  if (v) {
+    p.seen = state.now;
+    p.mark = p.heard = point(v);
+    p.look = eye(v);
+    p.attention = state.now + 2.8;
+    if (p.side === state.side) spot(v);
+  }
+  utilityPlan(p);
 }
 function updateBot(p, dt) {
   cooldown(p, dt);
   p.think -= dt;
-  const enemy = p.side !== state.side,
-    skill = state.missionId === 10 ? 3 : enemy ? state.level : 1,
-    from = eye(p);
-  if (p.think <= 0) {
-    p.think = rnd(0.081, 0.155);
-    let v = null,
-      min = 55;
-    if (p.blind < 0.38)
-      for (let u of state.players) {
-        if (u.side === p.side || !u.hp) continue;
-        const r = dist(u, p);
-        if (r > min) continue;
-        const diff = angle(p.yaw, Math.atan2(p.x - u.x, p.z - u.z));
-        if (Math.abs(diff) > 1.62 && r > 5 && p.attention < state.now) continue;
-        if (clear(from, eye(u))) {
-          min = r;
-          v = u;
-        }
-      }
-    if (v !== p.target) {
-      p.target = v;
-      p.burst = 0;
-      p.react =
-        state.now +
-        [0.72, 0.46, 0.29, 0.19][skill] +
-        rnd(0.055, 0.235) +
-        (v === state.me ? 0.14 : 0) -
-        (state.now - p.lastTrade < 1.8 ? 0.09 : 0);
-    }
-    if (v) {
-      p.seen = state.now;
-      p.look = eye(v);
-      p.heard = point(v);
-      p.attention = state.now + 1.58;
-      if (!enemy) spot(v);
-    }
-  }
+  const skill =
+      state.missionId === 10 ? 3 : p.side === state.side ? Math.max(1, state.level - 1) : state.level,
+    profile = skills[skill],
+    from = eye(p),
+    i = p.i % state.squad;
+  if (p.think <= 0) perceive(p, from, profile);
   const v = p.target?.hp ? p.target : null;
-  let run = 0,
-    dx = 0,
-    dz = 0;
-  if (p.slot < 3 && !p.bag[p.slot].ammo && !p.reload) {
+  if (p.slot < 3 && !p.reload && p.bag[p.slot].ammo < 1) {
     if (p.bag[p.slot].reserve) reload(p);
-    else equip(p, p.slot === 1 && p.bag[2]?.ammo ? 2 : 3);
+    else equip(p, p.bag[2]?.ammo ? 2 : 3);
   }
-  // Iscas afastam a atenção da rota de avanço. Fogo e fumaça dependem da linha de visão.
-  entryGrenade(p, from);
-  const throwable = p.bag[4][0];
-  if (throwable && !p.action && !p.swap && !p.reload && !p.blind && !state.bomb.planted) {
-    const bait = throwable === 'decoy',
-      veil = throwable === 'smoke';
-    if (
-      (bait && !v && state.elapsed > 4.3) ||
-      (!bait && v && state.now >= p.react && dist(p, v) > 6 && dist(p, v) < 16 && (!veil || p.hp < 62))
-    ) {
-      const angleY = bait ? p.yaw - 0.66 : Math.atan2(p.x - v.x, p.z - v.z);
-      const dir = polar(angleY, bait ? 0.07 : veil ? -0.46 : clamp((dist(p, v) - 11) * 0.052, 0.005, 0.3));
-      if (trace(from, dir, 5).t > 3.3 && launchCanister(p, throwable, dir)) {
-        p.bag[4].shift();
-        p.swap = 0.47;
-      }
-    }
-  }
+  const securing = state.missionId === 2 && p !== state.me && state.me.hp && state.bomb.left > 12 && !p.side;
   if (
+    !securing &&
     !p.side &&
     canAct(p) &&
+    skill === 3 &&
     !p.fakeTried &&
-    p.action > 0.46 &&
-    state.bomb.left > durationFor(p) + 5 &&
-    p.i % 2 === 0
+    p.action > 0.47 &&
+    state.bomb.left > durationFor(p) + 5
   ) {
-    p.fakeUntil = state.now + 0.86;
+    p.fakeUntil = state.now + 0.91;
     p.fakeTried = true;
     sound('equip', from);
+    heardEvent(p, 18);
     interact(p, false, dt);
   }
   const act =
+    !securing &&
     !(p.fakeUntil > state.now) &&
     canAct(p) &&
     (!v || p.action > 0 || (!p.side && state.bomb.left < durationFor(p) + 2));
@@ -265,72 +418,128 @@ function updateBot(p, dt) {
     return;
   }
   interact(p, false, dt);
-  const cover = p.cover && state.now < p.coverTime;
-  p.duck = lerp(p.duck, cover && dist(p, p.cover) < 0.85 ? 1 : 0, dt * 10);
+  let run = 0,
+    dx = 0,
+    dz = 0;
+  const cover = p.cover && state.now < p.coverTime && !p.vip;
+  if (cover && dist(p, p.cover) < 1 && p.slot < 3 && p.bag[p.slot].ammo < guns[p.id].mag * 0.62) reload(p);
+  const hiding = cover && dist(p, p.cover) < 0.8;
+  p.duck = lerp(p.duck, hiding ? 1 : 0, dt * 10);
+  if (p.shield && p.side && (state.missionId === 9 || state.missionId === 7))
+    p.shieldUp = !v || (state.now + i) % 4 < 2.28;
+  const travel =
+    cover ||
+    !v ||
+    p.reload ||
+    p.vip ||
+    p.peekUntil > state.now ||
+    p.shieldUp ||
+    (state.missionId === 9 && p.side && dist(p, state.objectiveState.vip) > 9);
   if (p.blind > 0.38) {
     p.mode = 'cego';
     p.target = null;
-  } else if (cover || !v || p.reload) {
-    let goal;
-    if (cover) {
-      goal = p.cover;
-      p.mode = 'cobertura';
-    } else goal = botGoal(p);
-    if (state.now >= p.routeTime || !p.goal || dist(goal, p.goal) > 0.75) {
-      p.routeTime = state.now + rnd(0.84, 1.31);
+  } else if (travel) {
+    let goal = cover ? p.cover : botGoal(p);
+    if (state.now >= p.routeTime || !p.goal || dist(goal, p.goal) > 1.65 || Math.abs(goal.y - p.goal.y) > 1) {
+      p.routeTime = state.now + rnd(0.66, 1.08);
       p.route = route(p, goal);
       p.goal = goal;
     }
-    while (p.route.length && dist(p, p.route[0]) < 0.255) p.route.shift();
+    while (p.route.length && dist(p, p.route[0]) < 0.26) p.route.shift();
     if (p.route.length) {
       const next = p.route[0];
       dx = next.x - p.x;
       dz = next.z - p.z;
-      run = cover ? 4.65 : 3.65 + (p.i % 4) * 0.17;
-    } else if (!p.side && p.patrol % 2) {
-      p.yaw += dt * 0.52;
-    }
-  } else {
-    p.mode = 'mirar';
-    if (
-      p.react < state.now &&
-      p.wait <= 0 &&
-      Math.abs(angle(p.yaw, Math.atan2(p.x - v.x, p.z - v.z))) < 0.25
-    ) {
-      const head = Math.random() < [0.019, 0.068, 0.135, 0.19][skill],
-        d = dist(p, v),
-        target = eye(v);
-      target.y -= head ? 0 : 0.35;
-      let err =
-        ([0.78, 0.47, 0.285, 0.19][skill] + d * 0.011 + v.speed * 0.047) *
-        (v === state.me ? 1.12 : 1) *
-        clamp(1.1 - (state.now - p.react) * 0.22, 0.71, 1.15);
-      target.add(V(rnd(-err, err), rnd(-err * 0.79, err * 0.79), rnd(-err, err)));
-      if (clear(from, eye(v))) {
-        shot(p, target.sub(from).normalize());
-        p.burst++;
-      } else p.think = 0;
-      if (p.burst >= [2, 3, 4, 5][skill]) {
-        p.burst = 0;
-        p.react = state.now + rnd(0.37, 0.67);
+      run = p.vip
+        ? 1.56
+        : cover
+          ? 4.7
+          : p.shieldUp
+            ? 3.24
+            : state.missionId === 4 && state.objectiveState.alerts < 2
+              ? 2.01
+              : 4.44 + i * 0.084;
+      const b = nearDoor(p);
+      if (b && !b.open && Math.abs(next.z - b.z) < 1.15 && Math.abs(next.x - b.x) < 1.86) {
+        if (b.locked) {
+          if (!p.wait)
+            shot(
+              p,
+              V(b.x, b.base + 1.45, b.z)
+                .sub(from)
+                .normalize(),
+            );
+          run = 0;
+        } else toggleDoor(p, b);
       }
     }
+  } else if ((skill === 3 || state.missionId === 5) && state.now < p.react && dist(p, p.anchor) < 4) {
+    const sign = Math.sin((state.now + p.i) * 15) > 0 ? 1 : -1;
+    dx = Math.cos(p.yaw) * sign;
+    dz = -Math.sin(p.yaw) * sign;
+    run = 1.73;
   }
-  p.pitch = lerp(p.pitch, v ? Math.atan2(eye(v).y - from.y - 0.18, dist(p, v)) : 0, dt * 7);
-  const at = v || (state.now - p.seen < 0.79 ? p.look : null);
+  const at =
+    v || (state.now - p.seen < 0.9 ? p.look : p.attention > state.now ? p.heard : !run ? p.scanDir : null);
   if (at || run) {
     const yaw = at ? Math.atan2(p.x - at.x, p.z - at.z) : Math.atan2(-dx, -dz);
-    p.yaw += clamp(angle(p.yaw, yaw), -dt * (4 + skill), dt * (4 + skill));
+    p.yaw += clamp(angle(p.yaw, yaw), -dt * (4 + skill * 1.7), dt * (4 + skill * 1.7));
+    const height = at ? (v ? eye(v).y - 0.17 : at.y + 1.42) : from.y;
+    p.pitch = lerp(p.pitch, at ? Math.atan2(height - from.y, dist(p, at)) : 0, dt * 8);
   }
-  let m = Math.hypot(dx, dz) || 1;
+  if (
+    v &&
+    !cover &&
+    !p.shieldUp &&
+    p.blind < 0.38 &&
+    !p.wait &&
+    !p.reload &&
+    !p.swap &&
+    state.now >= p.react &&
+    p.speed < (p.vip ? 2 : 1.17) &&
+    Math.abs(angle(p.yaw, Math.atan2(p.x - v.x, p.z - v.z))) < 0.09
+  ) {
+    if (state.missionId === 5 && !p.scopeReady) {
+      p.glint = state.now + 0.5;
+      p.scopeReady = p.glint;
+    }
+    if (state.now >= p.scopeReady && (clear(from, eye(v)) || clear(from, point(v, 1.13 - v.duck * 0.42)))) {
+      const d = dist(p, v),
+        head = Math.random() < profile.aim,
+        goal = eye(v);
+      goal.y -= head ? 0 : 0.31;
+      if (!clear(from, goal)) goal.copy(clear(from, eye(v)) ? eye(v) : point(v, 1.13 - v.duck * 0.42));
+      const err =
+        (profile.error +
+          (state.missionId === 5 ? (v === state.me ? 0.0048 : 0.0068) : p.sniper ? 0.0021 : 0.0041) * d +
+          v.speed * 0.034) *
+        (p.burst ? 1.12 : 0.88);
+      goal.add(V(rnd(-err, err), rnd(-err * 0.79, err * 0.79), rnd(-err, err)));
+      shot(p, goal.sub(from).normalize());
+      p.burst++;
+      if (state.missionId === 5) {
+        p.scopeReady = p.glint = 0;
+        p.peekUntil = state.now + rnd(1.14, 2.16);
+        p.shifting = state.now + 3;
+        p.peek = V(Math.abs(p.x) > 1 ? 0 : p.x >= 0 ? -3 : 3, 7, p.anchor.z + rnd(-0.5, 0.65));
+        p.anchor = p.peek;
+        p.routeTime = 0;
+      }
+      if (p.burst >= profile.burst) {
+        p.burst = 0;
+        p.react = state.now + rnd(0.27, 0.49);
+      }
+    } else if (state.now >= p.scopeReady) p.think = 0;
+  }
+  const m = Math.hypot(dx, dz) || 1;
   dx = (dx / m) * run;
   dz = (dz / m) * run;
   for (let u of state.players) {
-    if (u === p || !u.hp) continue;
+    if (u === p || !u.hp || Math.abs(u.y - p.y) > 1.6) continue;
     const t = dist(p, u);
-    if (t < 0.83 && t > 0.001) {
-      dx += ((p.x - u.x) / t) * (0.83 - t) * 3.1;
-      dz += ((p.z - u.z) / t) * (0.83 - t) * 3.1;
+    if (t < 0.79 && t > 0.001) {
+      dx += ((p.x - u.x) / t) * (0.79 - t) * 3;
+      dz += ((p.z - u.z) / t) * (0.79 - t) * 3;
     }
   }
   if (p.avoidUntil > state.now) {
@@ -338,34 +547,15 @@ function updateBot(p, dt) {
     dx = dz * p.avoidSign;
     dz = -k * p.avoidSign;
   }
-  if (state.missionId === 5 && !p.side) {
-    tryCase(p);
-    if (!v && p.y > 2.2 && state.objectiveState.cases[1].carrier === p && p.x > 20.33) {
-      dx = -3;
-      dz = (11.17 - p.z) * 3;
-    } else if (
-      !v &&
-      p.y > 2.2 &&
-      !state.objectiveState.cases[1].carrier &&
-      !state.objectiveState.cases[1].done &&
-      Math.abs(p.z - 11.17) < 0.58
-    ) {
-      dx = 2.6;
-      dz = (11.17 - p.z) * 3;
-    }
-  }
   const x = p.x,
     z = p.z;
-  move(p, dx * dt, dz * dt);
+  accelerate(p, dx, dz, dt);
+  move(p, p.vx * dt, p.vz * dt);
   gravity(p, dt);
   p.speed = Math.hypot(p.x - x, p.z - z) / dt;
-  steps(p, dt, false);
-  p.vx = (p.x - x) / dt;
-  p.vz = (p.z - z) / dt;
+  steps(p, dt, state.missionId === 4 && p.side === 0);
   dislodge(p, dt, run);
 }
-
-// O orçamento limita o equipamento. Os bots conservam o que sobreviveu à rodada.
 function botBuy(p, i) {
   const s = p.side;
   p.buyPlan = p.money >= 4200 ? 'full' : p.money >= 1900 ? 'force' : 'eco';
@@ -387,6 +577,11 @@ function botBuy(p, i) {
     if (id && take(id)) p.bag[1] = gun(id);
   }
   if (!p.bag[2]) p.bag[2] = gun(s ? 'glock' : 'usp');
+  // Reserve o utilitário da entrada antes de gastar o saldo com proteção.
+  if (state.missionId === 1 && s && i < 4) {
+    let tool = i % 2 ? 'smoke' : 'flash';
+    if (!p.bag[4].includes(tool) && take(tool)) p.bag[4].push(tool);
+  }
   if (p.armor < 38) {
     if (p.buyPlan === 'full' && take('armor')) {
       p.armor = 100;
@@ -398,57 +593,6 @@ function botBuy(p, i) {
   if (!p.bag[4].includes(tool) && take(tool)) p.bag[4].push(tool);
   p.stuck = 0;
   p.fakeUntil = p.avoidUntil = 0;
-}
-function missionGoal(p, i) {
-  const R = state.objectiveState;
-  if (state.now - p.lastTrade < 1.85 && p.heard && p !== state.bomb.owner && !p.vip) return p.heard;
-  switch (state.missionId) {
-    case 3:
-    case 10: {
-      const lane = [-20, 20, -2.3, 1.9, -14, 14][i];
-      const progress = (state.elapsed + i * 0.82) % 29;
-      return V(lane, 0, (p.side ? -1 : 1) * (progress < 10 ? 2 : progress < 19 ? 18 : 25));
-    }
-    case 4:
-      return V([0, 2.43, -2.37, 1.5, -1.5][i], 0, (p.side ? 1 : -1) * (i < 2 ? 10 : 4));
-    case 5: {
-      if (p.side) return V([22, 19, 22.6, 17.9, 14][i], 0, [6, 7, 13, 14, 9][i]);
-      if (R.cases.some((a) => a.carrier === p)) return spawns[0];
-      const open = R.cases.filter((a) => !a.done && !a.carrier);
-      if (!open.length) return spawns[0];
-      const c = open[i % open.length];
-      if (c.pos.y > 2 && p.y < 2.21) return V(19.32, 0, 13);
-      if (c.pos.y > 2 && p.x < 20.83) return V(19.42, 0, 11.16);
-      return c.pos;
-    }
-    case 6:
-      return p.side
-        ? V(20 + (i % 3), 0, -6 - i * 0.43)
-        : V([18, 19, 24, 22, 20][i], 0, [-8, -7, -6, -7, -11][i]);
-    case 8:
-      return V(20.55 + (i - 2) * 0.5, 0, (p.side ? -1 : 1) * (Math.floor(state.elapsed / 9) % 2 ? -9 : 7));
-    case 9: {
-      if (p.vip) return R.exit;
-      if (p.side) return V(R.vip.x + [-1.7, 1.5, 0, -2, 2][i], 0, R.vip.z + [-2, -3, 0, 2, 2][i]);
-      return state.elapsed < 9 ? V([-20, -12, 1, 8, -17][i], 0, -12) : point(R.vip);
-    }
-  }
-  return null;
-}
-function entryGrenade(p, from) {
-  if (!p.bag[4].length || p.swap || p.action || p.reload || p.target || !p.ground) return false;
-  const id = p.bag[4][0],
-    site = sites[p.choice],
-    d = dist(p, site);
-  if (!['flash', 'smoke'].includes(id) || d < 7 || d > 15 || state.elapsed < 2.3) return false;
-  const aim = polar(Math.atan2(p.x - site.x, p.z - site.z), id === 'flash' ? 0.07 : -0.32);
-  if (trace(from, aim, 5).t < 4.95) return false;
-  if (launchCanister(p, id, aim)) {
-    p.bag[4].shift();
-    p.swap = 0.45;
-    return true;
-  }
-  return false;
 }
 function dislodge(p, dt, run) {
   p.stuck = run && p.speed < 0.47 ? (p.stuck || 0) + dt : 0;
@@ -464,4 +608,4 @@ function dislodge(p, dt, run) {
   }
 }
 
-export { botBuy, coverPoint, initNav, updateBot };
+export { announce, botBuy, coverPoint, heardEvent, initNav, nearest, updateBot };

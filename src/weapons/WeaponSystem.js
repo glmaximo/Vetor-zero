@@ -1,9 +1,21 @@
 import { sound } from '../audio/SpatialAudio.js';
-import { V, clamp, dist, eye, note, point, polar, rnd, state } from '../core/Context.js';
-import { blood, discharge, flare, grenade, impact, openSmoke, particle } from '../core/ObjectPool.js';
+import { PI, V, clamp, dist, eye, keys, point, polar, rnd, state } from '../core/Context.js';
+import {
+  blood,
+  discharge,
+  flameJet,
+  flare,
+  grenade,
+  impact,
+  launchCanister,
+  openSmoke,
+  particle,
+} from '../core/ObjectPool.js';
 import { slab, trace } from '../core/Physics.js';
+import { heardEvent } from '../entities/BotAI.js';
 import { damage } from '../entities/Player.js';
 import { breakPanel } from '../maps/TacticalMap.js';
+import { alarm, carrying } from '../missions/MissionManager.js';
 import { available, guns, hasRounds } from './WeaponCatalog.js';
 function gun(id) {
   return { id, sil: id === 'usp', burst: false, ammo: guns[id].mag, reserve: guns[id].stock };
@@ -14,7 +26,10 @@ function equip(p, slot) {
   p.slot = slot;
   p.id = slot === 4 ? p.bag[4][0] : p.bag[slot].id;
   p.pending = p.reload = p.chain = p.recoil = 0;
-  p.swap = 0.32;
+  p.swap =
+    carrying(p) && !(slot === 2 || (guns[p.id].cat === 1 && !guns[p.id].heavy && guns[p.id].pellets === 1))
+      ? 0.82
+      : 0.32;
   if (p === state.me) {
     state.inspecting = state.zoom = 0;
     state.tap = state.mouseDown = false;
@@ -37,6 +52,7 @@ function reload(p) {
   )
     return;
   p.reload = g.reload;
+  heardEvent(p, 11);
   if (p === state.me) state.inspecting = state.zoom = 0;
   sound('reload', p === state.me ? null : eye(p));
 }
@@ -56,8 +72,9 @@ function cooldown(p, dt) {
       a.reserve -= n;
     }
   }
+  p.reach = Math.max(0, p.reach - dt);
   p.recoil *= Math.exp(-dt * 14);
-  if (!p.wait) {
+  if (!p.wait && state.now > (p.relax || 0)) {
     p.chain = Math.max(0, p.chain - dt * 12);
     p.recoilX *= Math.exp(-dt * 7);
     p.recoilY *= Math.exp(-dt * 7);
@@ -73,7 +90,7 @@ function exitDepth(o, d, b) {
 function castBullet(p, g, o, dir, start, show) {
   const knife = g.id === 'knife',
     zeus = g.id === 'zeus',
-    limit = knife ? 2.14 : zeus ? 4.5 : 108;
+    limit = knife ? 2.14 : zeus ? 4.5 : 280;
   let hit = trace(o, dir, limit),
     t = limit,
     victim = null,
@@ -91,6 +108,9 @@ function castBullet(p, g, o, dir, start, show) {
       const q = arm ? 0.079 : i === 0 ? 0.16 : i === 1 ? 0.222 : 0.19;
       let x = u.x + (arm ? 0.284 * k * Math.cos(u.yaw) : 0),
         z = u.z - (arm ? 0.284 * k * Math.sin(u.yaw) : 0);
+      const lean = (u.lean || 0) * (i === 0 ? 1 : i === 2 ? 0 : 0.55);
+      x += Math.cos(u.yaw) * lean;
+      z -= Math.sin(u.yaw) * lean;
       b.x0 = x - q;
       b.x1 = x + q;
       b.z0 = z - q;
@@ -110,7 +130,11 @@ function castBullet(p, g, o, dir, start, show) {
     let exit = exitDepth(o, dir, hit.b),
       thick = exit - hit.t,
       wood = hit.b.material === 'wood';
-    if (exit < t && (hit.b.broken || thick < g.penetration * (wood ? 1 : 0.083))) {
+    if (
+      hit.b.material !== 'metal' &&
+      exit < t &&
+      (hit.b.broken || thick < g.penetration * (wood ? 1 : 0.083))
+    ) {
       impact(hit);
       wall = true;
       mult = hit.b.material === 'glass' ? 0.92 : wood ? 0.73 - (0.23 * thick) / g.penetration : 0.41;
@@ -119,7 +143,17 @@ function castBullet(p, g, o, dir, start, show) {
       hit.t += exit;
     }
   }
+  if (show && state.missionId === 3 && p.side && state.me.hp && state.me.speed > 3.4) {
+    const w = eye(state.me).sub(o),
+      k = clamp(w.dot(dir), 0, Math.min(t, hit.t));
+    if (w.addScaledVector(dir, -k).length() < 2.8)
+      state.me.suppression = Math.min(1, state.me.suppression + 0.48);
+  }
   if (victim && t < hit.t) {
+    if (p === state.me && g.slot <= 2 && g.id !== 'm9') {
+      state.assessment.hits++;
+      if (region === 0 && victim.hp > 0) state.assessment.heads++;
+    }
     let head = region === 0 && !knife && !zeus;
     const falloff = g.pellets > 1 ? Math.max(0.25, 1 - t * 0.027) : 1;
     damage(
@@ -133,6 +167,13 @@ function castBullet(p, g, o, dir, start, show) {
     if (!zeus && hit.b && hit.t - t < 3.7 && show) blood(hit);
   } else {
     t = hit.t;
+    if (
+      p === state.me &&
+      state.missionId === 4 &&
+      !knife &&
+      state.players.some((u) => u.hp && u.side && dist(u, hit.pos) < 5)
+    )
+      alarm(true);
     if (hit.b || hit.pos.y < 0.05) impact(hit);
   }
   if (!show || knife) return;
@@ -169,17 +210,35 @@ function shot(p, botDir = null, burstRound = false) {
     return;
   }
   if (hasRounds(g)) a.ammo--;
+  if (!bot && g.slot <= 2 && id !== 'm9') state.assessment.shots += g.pellets;
   if (a.burst && g.burst) p.pending = burstRound ? Math.max(0, p.pending - 1) : Math.min(2, a.ammo);
   const knife = id === 'knife',
     quiet = g.silent || a.sil,
     o = eye(p),
-    aim = botDir || polar(p.yaw + p.recoilX, p.pitch + p.recoilY);
+    aim = botDir || polar(p.yaw + p.recoilX + breath(p, 0), p.pitch + p.recoilY + breath(p, 1));
+  if (!knife && !quiet) heardEvent(p, id === 'awp' ? 175 : 84);
+  if (!bot && state.missionId === 4 && !quiet && !knife) alarm(true);
+  if (id === 'law') {
+    launchCanister(p, id, aim);
+    p.wait = 0.72;
+    p.bag[7] = null;
+    equip(p, available(p));
+    sound('boom', o);
+    return;
+  }
+  if (id === 'm9') {
+    flameJet(p, o, aim);
+    p.wait = g.gap;
+    return;
+  }
   let jitter =
     g.spread *
       (p.chain < 1 && p.speed < 0.6 && g.pellets === 1 ? 0.47 : 1 + p.chain * 0.049) *
       (1 - p.duck * 0.48) +
     g.move * (Math.max(0, p.speed - 0.48) / 4.52) ** 2 +
     (p.ground ? 0 : 0.072);
+  if (state.missionId === 5) jitter += 0.038 * Math.max(0, p.speed - 0.41);
+  if (!bot) jitter += p.suppression * 0.009;
   if (g.optic === 6 && !state.zoom && !bot) jitter += 0.055;
   if (g.optic === 1.5 && state.zoom && !bot) jitter *= 0.66;
   if (id === 'dual') p.leftShot = !p.leftShot;
@@ -215,41 +274,41 @@ function shot(p, botDir = null, burstRound = false) {
   sv.y = rnd(1.2, 2.13);
   particle('shell', shell, sv, 2.4);
   if (!bot) {
+    p.relax = state.now + g.gap + 0.055;
     const i = Math.min(29, Math.floor(p.chain)),
       pattern = sprayPattern(id);
     let gain = g.kick * (1 - p.duck * 0.29);
-    p.recoilX += gain * pattern[i][0];
-    p.recoilY = Math.min(g.kick * 7.1, p.recoilY + gain * pattern[i][1]);
+    p.recoilX = gain * pattern[i][0];
+    p.recoilY = gain * pattern[i][1];
     p.chain = Math.min(30, i + 1);
-    if (state.missionId === 3 && !quiet && state.now > state.objectiveState.nextNoise) {
-      state.objectiveState.nextNoise = state.now + 0.4;
-      state.objectiveState.alerts++;
-      note('Alerta sonoro • ' + state.objectiveState.alerts + '/3');
-    }
   }
-  if (!quiet) alertBots(p.side, p);
+}
+function breath(p, axis) {
+  if (
+    !state.zoom ||
+    p !== state.me ||
+    guns[p.id].optic !== 6 ||
+    keys.has('ShiftLeft') ||
+    keys.has('ShiftRight')
+  )
+    return 0;
+  return Math.sin(state.now * (axis ? 2.03 : 1.42)) * (axis ? 0.0016 : 0.0011);
 }
 function alertBots(team, where) {
-  for (let u of state.players)
-    if (u !== state.me && u.hp && u.side !== team && dist(u, where) < 24 && !u.target) {
-      u.heard = point(where);
-      u.attention = state.now + 2.2;
-      u.routeTime = 0;
-    }
+  heardEvent({ side: team }, 47, point(where));
 }
 const sprayTable = new Map();
 function sprayPattern(id) {
   if (!sprayTable.has(id)) {
-    const bias = ([...id].reduce((a, b) => a + b.charCodeAt(0), 0) % 7) * 0.21;
+    const bias = ([...id].reduce((a, b) => a + b.charCodeAt(0), 0) % 7) * 0.03;
     sprayTable.set(
       id,
       Array.from({ length: 30 }, (_, j) => [
-        (j < 3 ? 0.083 : j < 7 ? 0.33 : 1.02) * Math.sin(j * 0.67 + bias),
-        j < 5 ? 0.94 - j * 0.046 : j < 10 ? 0.43 : 0.066 + 0.14 * Math.cos(j * 0.59 + bias),
+        j < 7 ? 0.12 * Math.sin(j * 1.58 + bias) : -(2.42 + bias) * Math.sin(((j - 6) * PI) / 8),
+        j < 7 ? (j + 1) * (0.86 + bias) : 6.15 + bias * 5 + 0.18 * Math.sin(j * 0.67),
       ]),
     );
   }
   return sprayTable.get(id);
 }
-
-export { alertBots, cooldown, equip, gun, reload, shot };
+export { alertBots, breath, cooldown, equip, gun, reload, shot };

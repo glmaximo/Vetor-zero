@@ -163,6 +163,28 @@ for (let [id, name, cost, desc, team] of [
   ['decoy', 'Decoy', 50, 'Disparos simulados'],
 ])
   guns[id] = { id, name, cost, desc, team, cat: 4, slot: 4, speed: 1.03 };
+register(
+  'm9',
+  'Lança-chamas M9',
+  1,
+  4600,
+  65,
+  65,
+  14,
+  0.08,
+  3.55,
+  0.003,
+  0.009,
+  0.74,
+  'Jato térmico de 13 m',
+  { heavy: true, penetration: 0 },
+);
+register('law', 'M72 LAW', 3, 3800, 1, 0, 160, 1.32, 0, 0.047, 0, 0.77, 'Carga única • tecla 7', {
+  slot: 7,
+  penetration: 0,
+});
+for (let g of Object.values(guns))
+  if (!g.optic && (g.cat === 2 || (g.cat === 1 && !g.heavy && g.pellets === 1))) g.optic = 1.5;
 guns.knife = {
   id: 'knife',
   name: 'Faca tática',
@@ -178,7 +200,7 @@ guns.knife = {
 };
 const sideAllowed = (p, id) => guns[id].team == null || p.side === guns[id].team;
 const available = (p) => (p.bag[1] ? 1 : p.bag[2] ? 2 : 3);
-const hasRounds = (g) => g.slot <= 2 || g.slot === 5;
+const hasRounds = (g) => g.slot <= 2 || g.slot === 5 || g.slot === 7;
 const zoomRatio = () => (state.zoom === 3 ? 1.5 : state.zoom === 2 ? 6 : state.zoom === 1 ? 2.5 : 1);
 const durationFor = (p) => (p.side ? 3 : p.kit ? 5 : 10);
 

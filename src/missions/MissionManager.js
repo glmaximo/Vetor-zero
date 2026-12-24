@@ -5,6 +5,7 @@ import {
   $,
   PI,
   V,
+  angle,
   clamp,
   clouds,
   dist,
@@ -17,114 +18,119 @@ import {
   missiles,
   note,
   point,
+  rnd,
   sides,
   sites,
   spawns,
   state,
 } from '../core/Context.js';
+import { releaseTouch } from '../core/MobileControls.js';
 import { blast, resetTools } from '../core/ObjectPool.js';
-import { clear, floorAt, localBoxes } from '../core/Physics.js';
-import { botBuy } from '../entities/BotAI.js';
+import { clear, floorAt, terrain } from '../core/Physics.js';
+import { announce, botBuy, nearest } from '../entities/BotAI.js';
 import { launch } from '../main.js';
-import { objectiveProps, restorePanels } from '../maps/TacticalMap.js';
+import { callout, objectiveProps, radarCharge, restorePanels } from '../maps/TacticalMap.js';
 import { available, durationFor, guns } from '../weapons/WeaponCatalog.js';
 import { equip, gun } from '../weapons/WeaponSystem.js';
-// Regras e objetivos. As missões com cronômetro próprio prevalecem sobre o seletor.
+// A duração fixa de cada operação tem precedência sobre o seletor de rodadas.
 const missions = [
   [
-    'Miragem Clássica',
-    'Competitivo MR12',
-    'Conquiste 13 rodadas. As equipes trocam de lado após a 12ª. A C4 detona em 45 segundos.',
-    'TR planta a C4 em A ou B. CT defende os dois setores.',
-    2,
-    2400,
-    24,
+    'Fronteira Tática',
+    'Demolição',
+    'Duas alas, três acessos. Coordene a entrada com a equipe ou prepare o fogo cruzado nos acessos.',
+    'Plante em A ou B ou defenda o setor. A C4 detona em 45 s.',
+    3,
+    3200,
+    16,
   ],
   [
-    'Invasão ao Palácio',
-    'Retomada',
-    'O ataque já controla A. A defesa tem um kit e uma carga completa de utilitários.',
-    'CT desarma a C4. TR protege a carga até a detonação.',
-    3,
-    1400,
+    'Invasão à Sala de Troféus',
+    'Retomada • 2F',
+    'Quatro guardas protegem a C4. Quebre a porta de madeira ou suba pela escada interna.',
+    'Desarme B em 40 s. Seu kit leva 5 s.',
+    4,
+    1900,
     1,
-    50,
+    40,
+  ],
+  [
+    'Cerco à Cúpula do Radar',
+    'Supressão',
+    'Os postos elevados dominam o pátio. Corte a linha de tiro com fumaça e avance entre as barricadas.',
+    'Elimine os atiradores e segure F por 3 s na base do radar.',
+    4,
+    2100,
+    1,
+    360,
   ],
   [
     'Protocolo Silêncio',
-    'Infiltração',
-    'Anoiteceu em Alcázar. Use a USP-S, a MP5-SD ou a M4A1-S. Disparos abertos denunciam sua posição.',
-    'Elimine a patrulha adversária. Evite três alertas sonoros.',
-    3,
-    1700,
+    'Infiltração • Noite',
+    'Tiros abertos, impactos perto da patrulha e corpos expostos podem provocar um alarme com reforços.',
+    'Elimine a patrulha com supressores. Evite os holofotes.',
+    4,
+    2400,
     1,
+    360,
   ],
   [
-    'Duelo de Snipers',
+    'Duelo de Snipers nas Torres',
     'Precisão',
-    'A Janela e a passarela dominam o corredor central. Só há rifles de precisão e facas.',
-    'Elimine o esquadrão rival com AWP ou SSG 08.',
+    'Observe o brilho da luneta. Cada atirador troca de posição após o disparo.',
+    'Elimine o time rival. Mire parado e segure Shift para estabilizar.',
     3,
-    1600,
+    1800,
     1,
+    360,
   ],
   [
     'Resgate sob Fogo',
     'Extração',
-    'Duas maletas ficaram nos Apartamentos. Recolha cada uma com E e volte à base CT.',
-    'CT extrai as duas maletas. TR intercepta os portadores.',
+    'Dois volumes de inteligência sob guarda. O peso reduz a velocidade e dificulta o saque de rifles.',
+    'Recolha os dois alvos com F e volte à zona de extração ao sul.',
     3,
-    2100,
+    2900,
     1,
-    240,
+    480,
   ],
   [
-    'Cerco ao Bombsite B',
+    'Defesa do Complexo B',
     'Sobrevivência',
-    'Cinco ataques progressivos. A equipe se reabastece a cada intervalo. A captura leva oito segundos.',
-    'CT defende B. TR ocupa a zona sem oposição ou elimina a defesa.',
+    'Seis ondas. De pistolas a blindados pesados. Há 15 s para comprar e curar entre ataques.',
+    'Elimine todos os invasores. Não deixe B desguarnecido por 8 s.',
     4,
-    2900,
-    5,
+    3800,
+    6,
+    240,
   ],
   [
     'Economia de Guerra',
     'Desafio econômico',
-    'Cada lado começa com $800. Vasculhe o chão e recupere as armas dos abatidos.',
-    'Vença mais rodadas que o rival em uma série de dez.',
-    2,
-    2300,
-    10,
-    240,
-  ],
-  [
-    'Breach & Clear',
-    'Combate próximo',
-    'Contorne os painéis de madeira e atravesse o mercado. Use flashes, escopetas e submetralhadoras.',
-    'Elimine a equipe adversária nos corredores de Alcázar.',
-    3,
-    1750,
-    1,
+    'Pistola, poucos cartuchos e nenhum colete inicial. O rival começa com armas longas.',
+    'Vença a série de 12 rodadas. Saqueie rifles com G ou passe por cima.',
+    4,
+    3400,
+    12,
   ],
   [
     'Alvo de Alto Valor',
-    'Escolta',
-    'Um comandante blindado e quatro escoltas avançam até a zona de extração junto à base CT.',
-    'CT neutraliza o VIP. TR escolta o comandante até a saída.',
+    'Interceptação',
+    'Um comandante com 250 PV e quatro guarda-costas segue para a saída norte. Contorne os escudos.',
+    'Neutralize o VIP antes da extração.',
     4,
-    2600,
+    2700,
     1,
-    270,
+    420,
   ],
   [
-    'Inferno Total',
-    'Guerra 6 × 6',
-    'Quinze minutos de combate contínuo, reforços, equipamento liberado, fumaça densa e IA Global.',
-    'Some mais abates que o rival. Reapareça após quatro segundos.',
+    'Guerra Prolongada',
+    'Conquista • 6 × 6',
+    'Três setores se alternam entre o campo, a estação e os interiores. A oposição se adapta às suas rotas.',
+    'Acumule pontos de controle. Retorne ao combate após 4 segundos.',
     4,
-    4000,
+    5000,
     1,
-    900,
+    1200,
   ],
 ].map(([name, mode, brief, goal, rating, reward, rounds, fixed], i) => ({
   id: i + 1,
@@ -139,55 +145,44 @@ const missions = [
 }));
 
 const dossier = () => missions[state.missionId - 1],
-  missionTime = (m) => m.fixed || Number($('duration').value);
-const isDemolition = () => [1, 2, 7].includes(state.missionId);
+  missionTime = (m) => (m.id === 10 ? +$('warTime').value : m.fixed || +$('duration').value);
+const isDemolition = () => [1, 2, 8].includes(state.missionId);
+const waves = [
+  'Incursão leve',
+  'Cortina de fumaça',
+  'Choque CQB',
+  'Precisão',
+  'Escudos e fogo',
+  'Juggernauts',
+];
 function permitted(id) {
   const g = guns[id];
-  if (id === 'med') return ![1, 4, 7].includes(state.missionId);
-  if (id === 'shield') return ![3, 4].includes(state.missionId);
+  if (id === 'med') return ![1, 5, 8].includes(state.missionId);
+  if (id === 'shield') return ![4, 5, 8].includes(state.missionId);
   if (id === 'kit') return isDemolition();
   if (g.slot === 6 || g.slot === 3) return true;
-  if (state.missionId === 3) return ['usp', 'm4s', 'mp5'].includes(id);
-  if (state.missionId === 4) return ['awp', 'scout'].includes(id);
-  if (state.missionId === 8 && g.slot === 1) return g.cat === 1 && !g.heavy;
+  if (state.missionId === 4) return ['usp', 'm4s', 'mp5'].includes(id);
+  if (state.missionId === 5) return ['awp', 'scout'].includes(id);
+  if (state.missionId === 8) return g.slot === 2;
   return true;
 }
-function positionAgent(p, x, z, angle = p.side ? 0 : PI) {
-  // Corrija o ponto inicial se um painel, uma caixa ou outro agente ocupar a posição.
-  const free = (u, v) => {
-    const h = floorAt(u, v);
-    return (
-      !localBoxes(u, v).some(
-        (b) =>
-          !b.broken &&
-          b.base < h + 1.82 &&
-          b.top > h + 0.035 &&
-          u > b.x0 - 0.35 &&
-          u < b.x1 + 0.35 &&
-          v > b.z0 - 0.35 &&
-          v < b.z1 + 0.35,
-      ) && !state.players.some((a) => a !== p && a.hp && a.i < p.i && Math.hypot(a.x - u, a.z - v) < 0.76)
-    );
-  };
-  if (!free(x, z))
-    outer: for (let step = 1; step < 16; step++)
-      for (let j = 0; j < 16; j++) {
-        let u = x + Math.cos((j * PI) / 8) * step * 0.36,
-          v = z + Math.sin((j * PI) / 8) * step * 0.36;
-        if (free(u, v)) {
-          x = u;
-          z = v;
-          break outer;
-        }
-      }
-  p.x = x;
-  p.z = z;
-  p.y = floorAt(x, z);
-  p.yaw = angle;
-  p.vx = p.vy = p.vz = p.speed = 0;
-  p.ground = true;
-  p.route = [];
-  p.routeTime = 0;
+function positionAgent(p, x, z, y = floorAt(x, z), yaw = p.side ? 0 : PI) {
+  const node = nearest({ x, z, y });
+  Object.assign(p, {
+    x: node.x,
+    y: node.y,
+    z: node.z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    speed: 0,
+    yaw,
+    ground: true,
+    route: [],
+    routeTime: 0,
+    goal: null,
+    anchor: point(node),
+  });
 }
 function primary(p, id) {
   p.bag[1] = gun(id);
@@ -196,274 +191,489 @@ function primary(p, id) {
 function setOperation() {
   restorePanels();
   const id = state.missionId;
-  state.objectiveState = {
+  const R = (state.objectiveState = {
     cases: [],
     delivered: 0,
     alerts: 0,
-    nextNoise: 0,
     hold: 0,
     vip: null,
-    exit: V(0, 0, -24),
+    exit: V(0, 0, -103),
     kills: [0, 0],
-    pending: 0,
-    reinforce: 0,
-  };
+    points: [0, 0],
+    next: 0,
+    stage: -1,
+    history: [0, 0, 0],
+    ambush: [],
+    exec: 0,
+    scout: 0,
+    scan: 0,
+    comms: '',
+    until: 0,
+  });
   for (let o of objectiveProps) o.visible = false;
-  const R = state.objectiveState;
-  if (id === 5)
-    R.cases = [
-      { pos: V(22.46, 0.03, 5.78), carrier: null },
-      { pos: V(21.75, 2.38, 10.57), carrier: null },
-    ];
+  if (!isDemolition()) state.bomb.owner = null;
+  if (id === 6)
+    R.cases = [V(-36, 0.08, -82), V(36, 4.1, -82)].map((pos) => ({ pos, done: false, carrier: null }));
   for (const p of state.players) {
-    let i = p.i % state.squad,
+    const i = p.i % state.squad,
       t = p.side,
-      offset = [0, -1.12, 1.12, -2.36, 2.36, 3.6][i];
-    p.shieldUp = false;
-    p.alertPing = -2;
-    p.lastTrade = -9;
-    p.lastX = p.x;
-    p.lastZ = p.z;
-    p.fakeTried = false;
-    p.respawn = 0;
-    p.vip = false;
+      a = [0, -2, 2, -4, 4, 6][i];
+    Object.assign(p, {
+      stamina: 100,
+      running: false,
+      lean: 0,
+      exhausted: false,
+      reach: 0,
+      suppression: 0,
+      alertPing: -2,
+      lastTrade: -9,
+      shieldUp: false,
+      fakeTried: false,
+      respawn: 0,
+      vip: false,
+      glint: 0,
+      anchor: point(p),
+      goal: null,
+      utility: 0,
+      peek: null,
+      peekUntil: 0,
+      mark: null,
+      execTool: false,
+      heavy: false,
+      trail: 0,
+      scanDir: null,
+      sniper: false,
+      glowAt: 0,
+      exposed: 0,
+      dormant: false,
+      lastNoise: 0,
+      scopeReady: 0,
+      shifting: 0,
+    });
     if (!isDemolition()) p.kit = false;
-    if (id === 2) {
-      positionAgent(
-        p,
-        t ? -20.8 + offset : -10 + offset,
-        t ? -5.8 + i * 0.52 : -23 - i * 0.59,
-        t ? 0.15 : 2.52,
-      );
-      p.kit = !t;
-      p.bag[4] = ['smoke', 'flash', 'he', t ? 'molotov' : 'inc', 'decoy'];
-      primary(p, t ? 'ak' : 'm4');
+    if (id === 1) {
+      p.choice = i === 4 ? 1 - state.plan : state.plan;
+    }
+    if (id !== 1 && id !== 8 && !(id === 7 && state.round > 1 && p === state.me)) {
       p.helmet = true;
       p.armor = 100;
+      p.bag[4] = ['smoke', 'flash', 'he', t ? 'molotov' : 'inc', 'decoy'];
+      primary(p, t ? 'ak' : 'm4');
+    }
+    if (id === 2) {
+      if (t) {
+        if (i === 4) {
+          p.hp = 0;
+          p.dormant = true;
+          continue;
+        }
+        let [x, z] = [
+          [29, -89],
+          [34, -84],
+          [39, -85],
+          [46, -89],
+        ][i];
+        positionAgent(p, x, z, 4, PI);
+        p.scanDir = i === 3 ? V(46, 1, -80) : V(i === 0 ? 30 : 36, 4, -71);
+      } else {
+        positionAgent(p, 36 + a, -50 + i, 0, 0);
+        p.kit = true;
+      }
     }
     if (id === 3) {
+      if (t) {
+        let x = [-40, -37, 30, 34, 7][i];
+        positionAgent(p, x, i === 4 ? -5 : -19, i === 4 ? 4 : 6, PI);
+        primary(p, i === 1 ? 'scout' : 'aug');
+        p.sniper = true;
+        p.scanDir = V(0, 0, 60);
+      } else {
+        positionAgent(p, a, 101 - i, 0, 0);
+        primary(p, p === state.me ? 'sg' : 'aug');
+      }
+    }
+    if (id === 4) {
+      positionAgent(
+        p,
+        t ? [-36, 36, -22, 20, 7][i] : a,
+        t ? [-74, -64, -35, -48, -17][i] : 17 + i,
+        0,
+        t ? PI : 0,
+      );
       p.bag[4] = [];
       p.bag[2] = gun('usp');
       primary(p, i % 2 ? 'mp5' : 'm4s');
     }
-    if (id === 4) {
-      positionAgent(p, offset, t ? 14 + i * 0.8 : -17.66 - i * 0.66);
+    if (id === 5) {
+      positionAgent(p, [0, -2, 2, -3, 3][i], t ? -90 : 87, 7, t ? PI : 0);
+      p.sniper = true;
+      p.shifting = state.now + rnd(1.6, 3.7);
       p.bag[4] = [];
       p.bag[2] = null;
       primary(p, i % 2 ? 'scout' : 'awp');
     }
-    if (id === 5) {
-      if (t) positionAgent(p, 20.39 + offset, 13.44 + i * 0.72);
-      if (!t && p === state.me) primary(p, 'm4');
-    }
     if (id === 6) {
-      positionAgent(p, t ? 20.26 + offset : 20.3 + offset, t ? 17.46 + i * 0.62 : -6.96 - i * 0.25);
-      if (t && p !== state.me) {
-        p.armor = state.round * 20;
-        primary(p, ['mac', 'mp7', 'galil', 'ak', 'sg'][state.round - 1]);
-        p.bag[4] = ['molotov', 'flash'];
+      if (t) {
+        positionAgent(
+          p,
+          [-34, -42, 33, 39, 12][i],
+          [-85, -80, -80, -85, -39][i],
+          i === 2 || i === 3 ? 4 : 0,
+          PI,
+        );
+        p.hp = 135;
+      } else positionAgent(p, a, 101 - i, 0, 0);
+    }
+    if (id === 7) {
+      if (!t) {
+        positionAgent(p, 36 + a, -82 + i, 4, PI);
+        p.kit = false;
+        if (p === state.me) {
+          p.money = Math.max(4600, p.money);
+          if (state.round === 1) p.med = true;
+        }
+      } else {
+        positionAgent(p, 36 + a, -43 + i * 2, 0, 0);
+        if (state.round === 1 && i % 2) {
+          p.bag[1] = null;
+          equip(p, 2);
+        } else
+          primary(
+            p,
+            ['mac', 'ak', 'xm', i < 2 ? 'awp' : 'sg', 'galil', i < 2 ? 'negev' : 'ak'][state.round - 1],
+          );
+        p.bag[4] = [[], ['smoke'], ['flash'], ['he'], ['molotov'], ['smoke', 'he']][state.round - 1].slice();
+        if (state.round === 4 && i < 2) {
+          positionAgent(p, 31 + 3 * i, -19, 6, 0);
+          p.sniper = true;
+        }
+        if (state.round === 5 && i < 3) p.shield = p.shieldUp = true;
+        p.hp = state.round === 6 && i < 3 ? 225 : 80 + state.round * 5;
+        p.heavy = p.hp > 150;
+        p.helmet = state.round > 1;
+        p.armor = state.round === 1 ? 0 : 100;
       }
-      if (p === state.me && !p.bag[1]) primary(p, t ? 'ak' : 'm4');
-      p.money = Math.min(16000, p.money + 1000);
     }
     if (id === 8) {
-      positionAgent(
-        p,
-        t ? 20.21 + offset : 8 + i * 1.11,
-        t ? 13.26 + i * 0.6 : -13 + (i % 2) * 1.02,
-        t ? 0 : PI * 1.47,
-      );
-      p.bag[4] = ['flash', 'flash'];
-      primary(p, ['mp7', 'xm', 'nova', 'mag', 'mp9'][i]);
+      if (p.side === state.side) {
+        p.bag[1] = null;
+        p.bag[2] = gun(t ? 'glock' : 'usp');
+        p.bag[2].reserve = 8;
+        p.helmet = false;
+        p.armor = 0;
+        p.bag[4] = [];
+        equip(p, 2);
+      } else {
+        primary(p, i % 2 ? 'mp7' : t ? 'galil' : 'famas');
+        p.armor = 100;
+        p.helmet = i % 2 === 0;
+      }
+      positionAgent(p, (i % 2 ? -36 : 36) + a, t ? -33 + i : -100 + i);
     }
     if (id === 9) {
       if (t) {
-        positionAgent(p, -10 + offset, 24 + i * 0.47);
+        positionAgent(p, [-3, 3, 0, -3, 3][i], [91, 91, 96, 101, 101][i], 0, 0);
         if (i === 2) {
-          p.vip = true;
           R.vip = p;
           p.name = 'Comandante';
-          p.hp = 200;
-          p.helmet = true;
-          p.armor = 100;
+          p.vip = p.heavy = true;
+          p.hp = 250;
+          primary(p, 'sg');
         }
-        primary(p, i % 2 ? 'galil' : 'sg');
-      } else if (p === state.me) primary(p, 'm4');
+        if (i < 2) p.shield = p.shieldUp = true;
+      } else positionAgent(p, a, -55 + i, 0, PI);
     }
-    if (id === 10) {
-      p.money = 16000;
-      primary(p, t ? 'ak' : 'm4');
-      p.bag[4] = ['smoke', 'flash', 'he', t ? 'molotov' : 'inc', 'decoy'];
-      p.armor = 100;
-      p.helmet = p.med = true;
-    }
-  }
-  if (id === 6) {
-    R.pending = (state.round - 1) * 2;
-    R.reinforce = state.now + 12;
-    state.frozen = state.round === 1 ? 5 : 9;
+    if (id === 10) p.money = 16000;
+    if (id === 3 && !t) p.safeUntil = state.now + 6;
+    p.lastX = p.x;
+    p.lastZ = p.z;
   }
   if (id === 2) {
-    state.bomb.planted = true;
-    state.bomb.owner = null;
-    state.bomb.pos = V(-20, 0.035, -7.64);
-    state.bomb.site = 0;
-    state.bomb.left = 50;
+    Object.assign(state.bomb, {
+      planted: true,
+      owner: null,
+      site: 1,
+      pos: sites[1].clone().add(V(0, 0.08, 0)),
+      left: 40,
+    });
     radio('plant');
   }
-  if (!isDemolition()) state.bomb.owner = null;
+  if (id === 7 && state.round > 1) {
+    state.frozen = 15;
+    announce('Rearme na loja. Próximo ataque • ' + waves[state.round - 1], 12);
+  }
   state.roundBase = point(state.me);
-  if (id === 10) state.level = 3;
-  note(
-    id === 1 || id === 7
-      ? state.side
-        ? 'Plante a C4 em A ou B com E'
-        : 'Defenda os alvos A e B'
-      : dossier().goal,
-    5.35,
-  );
+  if (id === 10) rotatePoint();
+  if (id === 1 && state.side)
+    announce('Entrada combinada em ' + (state.plan ? 'B' : 'A') + '. Cubra o flanco.', 6);
+}
+function carrying(p) {
+  return state.missionId === 6 && state.objectiveState.cases.some((a) => a.carrier === p);
 }
 function tryCase(p) {
-  if (state.missionId !== 5 || p.side || !p.hp) return false;
+  if (state.missionId !== 6 || p !== state.me || !p.hp) return false;
   const R = state.objectiveState;
-  if (R.cases.some((a) => a.carrier === p)) return false;
-  let a = R.cases.find(
-    (a) =>
-      !a.done &&
-      !a.carrier &&
-      inZone(p, a.pos, 1.61) &&
-      Math.abs(p.y - a.pos.y) < 0.94 &&
-      clear(eye(p), a.pos.clone().add(V(0, 0.15, 0))),
+  const a = R.cases.find(
+    (a) => !a.done && !a.carrier && inZone(p, a.pos, 1.85) && clear(eye(p), a.pos.clone().add(V(0, 0.4, 0))),
   );
   if (!a) return false;
   a.carrier = p;
-  note(p.name + ' recolheu uma maleta. Volte à Base CT.');
+  R.ambush.push(state.now + 0.8);
+  announce('Interceptadores a caminho. Recue pela trilha sul.', 4);
   sound('equip');
   return true;
 }
-function restoreFighter(p) {
-  let i = p.i % state.squad;
-  p.hp = 100;
-  p.armor = 100;
-  p.helmet = true;
-  p.deadAt = Infinity;
-  p.respawn = p.blind = p.wait = p.duck = p.action = p.recoilY = p.recoilX = 0;
-  p.think = p.react = 0;
-  p.target = p.cover = p.heard = null;
+function restoreFighter(p, x, z) {
+  Object.assign(p, {
+    hp: 100,
+    armor: 100,
+    helmet: true,
+    deadAt: Infinity,
+    respawn: 0,
+    blind: 0,
+    wait: 0,
+    action: 0,
+    duck: 0,
+    recoilX: 0,
+    recoilY: 0,
+    think: 0,
+    target: null,
+    cover: null,
+    heard: null,
+    spotted: -12,
+    glint: 0,
+    stamina: 100,
+    lean: 0,
+    shieldUp: false,
+  });
   p.assistMap.clear();
-  p.spotted = -10;
-  if (state.missionId === 6) positionAgent(p, 19.1 + i * 0.78, 18.4 + (i % 2) * 1.3);
-  else positionAgent(p, [0, -2, 2, -4, 4, 6][i], spawns[p.side].z);
-  if (!p.bag[1]) primary(p, p.side ? 'ak' : 'm4');
-  for (let s of [1, 2]) if (p.bag[s]) p.bag[s] = gun(p.bag[s].id);
+  positionAgent(p, x, z, 0, z > 0 ? 0 : PI);
+  primary(p, p.bag[1]?.id || (p.side ? 'ak' : 'm4'));
+  if (p.bag[2]) p.bag[2] = gun(p.bag[2].id);
   p.bag[4] = ['smoke', 'flash', 'he', p.side ? 'molotov' : 'inc', 'decoy'];
-  equip(p, 1);
-  p.safeUntil = state.now + 1.1;
+  p.safeUntil = state.now + 1;
   if (p === state.me) state.watch = p.i;
+}
+function reinforce(x, z, limit = 2) {
+  let n = 0;
+  for (let u of state.players)
+    if (u.side && !u.hp && n < limit) {
+      restoreFighter(u, x + n * 5, z);
+      u.hp = 155;
+      u.heavy = true;
+      primary(u, 'aug');
+      u.heard = point(state.me);
+      u.attention = state.now + 6;
+      n++;
+    }
+  return n;
+}
+function alarm(full = false) {
+  if (state.missionId !== 4) return;
+  const r = state.objectiveState;
+  if (r.alerts === 2 || (!full && state.now - r.scout < 0.9)) return;
+  r.scout = state.now;
+  r.alerts = full ? 2 : r.alerts + 1;
+  if (r.alerts === 2) {
+    r.reserves = 2;
+    announce('Alarme geral. Reforços na estrada e holofotes ativos!', 5);
+    for (const u of state.players)
+      if (u.side) {
+        u.attention = state.now + 6;
+        u.heard = point(state.me);
+        u.routeTime = 0;
+      }
+  } else announce('Patrulha em alerta. Quebre a linha de visão.');
+}
+function rotatePoint() {
+  const R = state.objectiveState;
+  R.stage = (R.stage + 1) % 3;
+  R.next = state.elapsed + 100;
+  R.zone = [V(0, terrain(0, 51), 51), V(8, 0, -25), sites[1]][R.stage];
+  R.hold = 0;
+  R.owned = -1;
+  announce('Controle transferido para ' + callout(R.zone), 4);
+  for (let u of state.players) u.routeTime = 0;
+}
+function advanceIntel(dt) {
+  const R = state.objectiveState;
+  if (state.missionId === 4 && R.alerts !== 2 && R.scan <= state.now) {
+    R.scan = state.now + 0.35;
+    for (const p of state.players)
+      if (p.hp && p.side) {
+        if (p.target && state.now - p.seen < 0.4) {
+          p.exposed += 0.35;
+          if (p.exposed > 0.9) alarm(true);
+          else alarm();
+        } else p.exposed = 0;
+        for (let u of state.players)
+          if (
+            u.side &&
+            !u.hp &&
+            state.now - u.deadAt < 5.8 &&
+            dist(u, p) < 23 &&
+            Math.abs(angle(p.yaw, Math.atan2(p.x - u.x, p.z - u.z))) < 1.28 &&
+            clear(eye(p), point(u, 0.34))
+          )
+            alarm(true);
+      }
+  }
+  if (state.missionId === 1 && !R.exec) {
+    const ready = state.players.filter(
+      (p) => p.side && p.hp && p.i % state.squad < 4 && dist(p, sites[state.plan]) < 30,
+    );
+    if (ready.length >= 3 || (ready.length && state.elapsed > 55)) {
+      R.exec = state.now + 2.7;
+      if (state.side) announce('Fumaça na passagem. Flash alta. Entrada em três!');
+    }
+  }
+  if (state.missionId === 10) R.history[state.me.x < -13 ? 0 : state.me.x > 13 ? 2 : 1] += dt;
+  state.me.suppression = Math.max(0, state.me.suppression - dt * 0.6);
 }
 function specialObjective(dt) {
   const id = state.missionId,
     R = state.objectiveState;
   state.clock -= dt;
-  const live = (t) => state.players.some((p) => p.side === t && p.hp > 0);
   if (id === 10) {
-    for (let p of state.players) if (!p.hp && p.respawn <= state.now) restoreFighter(p);
-    if (state.clock <= 0) endRound(R.kills[1] > R.kills[0] ? 1 : 0, 'Fim do combate');
+    if (state.elapsed >= R.next) rotatePoint();
+    for (let p of state.players)
+      if (!p.hp && state.now >= p.respawn)
+        restoreFighter(p, [-4, -2, 0, 2, 4, 6][p.i % state.squad], spawns[p.side].z);
+    const n = [0, 0];
+    for (const p of state.players) if (p.hp && inZone(p, R.zone, 5.25)) n[p.side]++;
+    if (!!n[0] !== !!n[1]) {
+      R.hold = clamp(R.hold + dt * (n[1] ? 1 : -1), -5, 5);
+      if (Math.abs(R.hold) >= 5) R.owned = R.hold > 0 ? 1 : 0;
+    }
+    if (R.owned >= 0 && !(n[0] && n[1])) {
+      R.points[R.owned] += dt;
+      if (R.owned === state.side && R.firstControl == null) R.firstControl = state.clock;
+    }
+    if (state.clock <= 0) {
+      R.points = R.points.map(Math.floor);
+      endRound(+(R.points[1] > R.points[0]), 'Setores controlados');
+    }
     return;
   }
-  if (id === 5) {
-    for (let [i, a] of R.cases.entries()) {
-      if (a.done) continue;
-      if (a.carrier && !a.carrier.hp) {
-        a.pos = point(a.carrier, 0.03);
-        a.carrier = null;
-      }
-      if (a.carrier && dist(a.carrier, spawns[0]) < 5) {
-        a.done = true;
-        a.carrier = null;
-        R.delivered++;
-        note('Maleta entregue • ' + R.delivered + '/2');
-        sound('win');
-      }
-      let prop = objectiveProps[i];
-      prop.visible = !a.done && !a.carrier;
-      prop.position.copy(a.pos);
+  if (!state.players.some((u) => !u.side && u.hp) || ([3, 6].includes(id) && !state.me.hp))
+    return endRound(1, 'Equipe de assalto neutralizada');
+  if (id === 4 && R.reserves > 0) {
+    const n = reinforce(-10, -48, R.reserves);
+    if (n) {
+      R.reserves -= n;
     }
-    if (R.delivered === 2) return endRound(0, 'Duas maletas extraídas');
-    if (!live(0) || state.clock <= 0) return endRound(1, 'Extração impedida');
-    return;
+  }
+  if (id === 3) {
+    const active = state.players.some((u) => u.side && u.hp);
+    if (!active && inZone(state.me, radarCharge, 3) && keys.has('KeyF') && state.me.speed < 0.52)
+      R.hold += dt;
+    else R.hold = 0;
+    if (R.hold >= 3) return endRound(0, 'Carga instalada na cúpula');
+  }
+  if (id === 6) {
+    for (const [i, a] of R.cases.entries()) {
+      const o = objectiveProps[i];
+      o.visible = !a.done && !a.carrier;
+      o.position.copy(a.pos);
+      if (a.carrier && dist(a.carrier, spawns[1]) < 8) {
+        a.carrier = null;
+        a.done = true;
+        R.delivered++;
+        note('Extração ' + R.delivered + '/2');
+      }
+    }
+    if (R.ambush.length && state.now > R.ambush[0]) {
+      R.ambush.shift();
+      let n = reinforce(-6, 27);
+      if (!n)
+        for (let u of state.players.filter((p) => p.side && p.hp).slice(0, 2)) {
+          u.intercept = V(u.i % 2 ? -6 : 6, 0, 15);
+          u.routeTime = 0;
+        }
+    }
+    if (R.delivered === 2) return endRound(0, 'Dois alvos extraídos');
+  }
+  if (id === 7) {
+    let n = state.players.filter((p) => p.hp && inSite(p) === 1);
+    R.hold = n.length && n.every((p) => p.side) ? R.hold + dt : 0;
+    if (R.hold >= 8) return endRound(1, 'Complexo tomado');
   }
   if (id === 9) {
     if (!R.vip.hp) return endRound(0, 'Comandante neutralizado');
-    if (dist(R.vip, R.exit) < 3.1) return endRound(1, 'Comandante extraído');
-    if (state.clock <= 0) return endRound(1, 'O comandante sobreviveu');
-    if (!live(0)) return endRound(1, 'Escolta assegurada');
-    return;
+    if (inZone(R.vip, R.exit, 4)) return endRound(1, 'VIP extraído');
   }
-  if (id === 6) {
-    const zone = (t) => state.players.some((p) => p.side === t && p.hp && inSite(p) === 1);
-    R.hold = clamp(R.hold + dt * (zone(1) && !zone(0) ? 1 : -0.68), 0, 8);
-    if (R.hold >= 8 || !live(0)) return endRound(1, 'Bombsite B ocupado');
-    if (R.pending > 0 && (!live(1) || state.now >= R.reinforce)) {
-      const u = state.players.find((p) => p.side && !p.hp);
-      if (u) {
-        restoreFighter(u);
-        R.pending--;
-        R.reinforce = state.now + 4;
-      }
-    }
-    if ((!live(1) && !R.pending) || state.clock <= 0) return endRound(0, 'Bombsite B protegido');
-    return;
-  }
-  if (id === 3 && R.alerts >= 3) return endRound(1 - state.side, 'Três alertas de ruído');
-  if (!live(0) || !live(1)) return endRound(live(0) ? 0 : 1, 'Esquadrão neutralizado');
-  if (state.clock <= 0) {
-    const hp = (t) => state.players.reduce((v, u) => v + (u.side === t ? u.hp : 0), 0);
-    endRound(hp(0) >= hp(1) ? 0 : 1, 'Vantagem de vida ao fim do tempo');
-  }
+  if (![3, 6].includes(id) && !state.players.some((u) => u.side && u.hp))
+    return endRound(0, id === 7 ? 'Onda repelida' : 'Setor limpo');
+  if (state.clock <= 0) endRound(1, 'Tempo esgotado');
 }
 function objectiveLabel() {
-  const r = state.objectiveState;
+  const R = state.objectiveState,
+    n = state.players.filter((u) => u.side && u.hp).length;
   switch (state.missionId) {
     case 1:
-    case 7:
+    case 8:
       return 'RODADA  ' + state.round + ' / ' + state.maxRounds;
     case 2:
-      return 'RETOMADA   •   A';
+      return 'RETOMADA • 2F';
     case 3:
-      return 'ALERTAS  ' + r.alerts + ' / 3';
+      return n ? 'SUPRESSÃO  •  ' + n + ' POSTOS' : 'F  •  CARGA  ' + R.hold.toFixed(1) + ' / 3 s';
     case 4:
-      return 'DUELO NO MEIO';
+      return ['OCULTO', 'SUSPEITO', 'ALARME GERAL'][R.alerts];
     case 5:
-      return 'MALETAS  ' + r.delivered + ' / 2';
+      return 'TORRES  •  ' + state.players.filter((u) => u.hp && u.side !== state.side).length + ' RIVAIS';
     case 6:
-      return 'ONDA ' + state.round + '/5  •  ' + Math.floor(r.hold) + ' / 8 s';
-    case 8:
-      return 'LIMPEZA';
+      return 'EXTRAÇÃO  ' + R.delivered + ' / 2';
+    case 7:
+      return 'ONDA ' + state.round + '/6  •  ' + n + ' HOSTIS  •  ' + waves[state.round - 1].toUpperCase();
     case 9:
-      return 'VIP   ' + r.vip.hp + ' PV';
+      return (
+        'VIP  •  ' +
+        Math.ceil(dist(state.me, R.vip)) +
+        ' m  /  ' +
+        Math.ceil(dist(R.vip, R.exit)) +
+        ' m ATÉ A SAÍDA'
+      );
     case 10:
-      return 'GUERRA   6 × 6';
+      return (
+        (R.owned < 0 ? 'NEUTRO' : sides[R.owned]) +
+        ' • SETOR ' +
+        (R.stage + 1) +
+        '  /  ' +
+        Math.ceil(R.next - state.elapsed) +
+        ' s'
+      );
   }
 }
 function operationMarkers() {
-  const r = state.objectiveState;
-  if (state.missionId === 5)
-    return [
-      ...r.cases
-        .filter((a) => !a.done)
-        .map((a) => [a.carrier || a.pos, a.carrier ? 'EM TRÂNSITO' : 'MALETA']),
-      [spawns[0], 'ENTREGA'],
-    ];
-  if (state.missionId === 9)
-    return [
-      [r.vip, 'VIP'],
-      [r.exit, 'SAÍDA'],
-    ];
-  if (state.missionId === 6) return [[sites[1], state.side ? 'OCUPAR B' : 'DEFENDER B']];
-  return [];
+  const R = state.objectiveState;
+  switch (state.missionId) {
+    case 1:
+    case 8:
+      return [
+        [sites[0], 'A'],
+        [sites[1], 'B'],
+      ];
+    case 2:
+    case 7:
+      return [[sites[1], 'B • 2F']];
+    case 3:
+      return [[radarCharge, 'RADAR']];
+    case 6:
+      return [
+        ...R.cases.flatMap((a, i) => (a.done || a.carrier ? [] : [[a.pos, 'ALVO ' + (i + 1)]])),
+        [spawns[1], 'SAÍDA'],
+      ];
+    case 9:
+      return [
+        [R.vip, 'VIP'],
+        [R.exit, 'SAÍDA'],
+      ];
+    case 10:
+      return [[R.zone, 'ZONA ' + (R.stage + 1)]];
+    default:
+      return [];
+  }
 }
-
 function installMissions() {
   const track = $('track'),
     list = $('cards'),
@@ -508,7 +718,7 @@ function installMissions() {
     state.selectedOp = m.id;
     const num = ('0' + m.id).slice(-2);
     $('opNo').textContent = 'OP. ' + num;
-    $('opType').textContent = m.mode;
+    $('opType').textContent = m.id === 1 ? 'Demolição • MR' + $('series').value : m.mode;
     $('opTitle').textContent = m.name;
     $('counter').textContent = num + ' / 10';
     $('rating').innerHTML =
@@ -520,8 +730,21 @@ function installMissions() {
       ['', 'Baixa', 'Moderada', 'Alta', 'Extrema'][m.rating];
     $('summaryText').textContent = m.brief;
     $('goal').textContent = m.goal;
-    $('teamSize').textContent = state.selectedOp === 10 ? '6 × 6' : '5 × 5';
-    const sec = m.fixed || Number(duration.disabled ? duration.dataset.before : duration.value) || 165,
+    const faction = $('faction');
+    faction.disabled = [2, 3, 4, 6, 7, 9].includes(state.selectedOp);
+    if (faction.disabled) {
+      if (!faction.dataset.prev) faction.dataset.prev = faction.value;
+      faction.value = 0;
+    } else if (faction.dataset.prev) {
+      faction.value = faction.dataset.prev;
+      delete faction.dataset.prev;
+    }
+    $('teamSize').textContent =
+      state.selectedOp === 2 ? '5 × 4' : state.selectedOp === 10 ? '6 × 6' : '5 × 5';
+    const sec =
+        (m.id === 10 ? +$('warTime').value : m.fixed) ||
+        Number(duration.disabled ? duration.dataset.before : duration.value) ||
+        240,
       time = Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2);
     $('opTime').textContent = time;
     $('reward').textContent = '+' + m.reward.toLocaleString('pt-BR') + ' XP';
@@ -533,7 +756,7 @@ function installMissions() {
       duration.disabled = true;
     } else if (duration.disabled) {
       duration.disabled = false;
-      duration.value = duration.dataset.before || '165';
+      duration.value = duration.dataset.before || '240';
     }
     if (state.selectedOp === 10) {
       if (!skill.disabled) state.manualSkill = Number(skill.value);
@@ -554,6 +777,8 @@ function installMissions() {
   }
   $('previous').onclick = () => select(state.selectedOp - 1);
   $('next').onclick = () => select(state.selectedOp + 1);
+  $('series').addEventListener('change', () => select(state.selectedOp));
+  $('warTime').addEventListener('change', () => select(state.selectedOp));
   duration.addEventListener('change', () => select(state.selectedOp));
   window.addEventListener('resize', position);
   document.addEventListener('keydown', (ev) => {
@@ -601,11 +826,12 @@ function installMissions() {
 // Regras da partida, inventário e balística.
 function startMatch() {
   state.missionId = state.selectedOp;
-  state.shopCat = state.missionId === 8 ? 1 : [1, 7].includes(state.missionId) ? 0 : 2;
+  state.assessment = { shots: 0, hits: 0, heads: 0, hurt: 0, saved: 0 };
+  state.shopCat = [1, 8].includes(state.missionId) ? 0 : 2;
   state.side = Number($('faction').value);
   state.squad = state.missionId === 10 ? 6 : 5;
   state.level = state.missionId === 10 ? 3 : +$('difficulty').value;
-  state.maxRounds = dossier().rounds;
+  state.maxRounds = state.missionId === 1 ? +$('series').value : dossier().rounds;
   state.score = [0, 0];
   state.round = 0;
   state.now = 0;
@@ -645,7 +871,7 @@ function newRound() {
   resetTools();
   state.mvp = null;
   state.round++;
-  if (state.missionId === 1 && state.round === 13) {
+  if (state.missionId === 1 && state.round === state.maxRounds / 2 + 1) {
     state.players = state.players.slice(5).concat(state.players.slice(0, 5));
     state.side = 1 - state.side;
     state.score.reverse();
@@ -657,6 +883,9 @@ function newRound() {
       p.streak = 0;
     }
   }
+  releaseTouch();
+  state.reason = state.notice = '';
+  state.noticeTime = state.screenShake = 0;
   state.phase = 'live';
   state.clock = missionTime(dossier());
   state.elapsed = 0;
@@ -683,12 +912,13 @@ function newRound() {
     if (p !== state.me) {
       botBuy(p, i);
     }
-    for (let j of [1, 2])
-      if (p.bag[j]) {
-        let a = p.bag[j];
-        a.ammo = guns[a.id].mag;
-        a.reserve = guns[a.id].stock;
-      }
+    if (state.missionId !== 7 || state.round === 1 || p !== state.me)
+      for (let j of [1, 2])
+        if (p.bag[j]) {
+          let a = p.bag[j];
+          a.ammo = guns[a.id].mag;
+          a.reserve = guns[a.id].stock;
+        }
     Object.assign(p, {
       x: [0, -2.28, 2.28, -5.54, 5.54, 6.9][i],
       y: 0,
@@ -750,17 +980,28 @@ function newRound() {
   };
   if (state.missionId !== 2) radio(state.side ? 'attack' : 'go');
   setOperation();
-  if (state.round === 13) note('Troca de lados • Você agora é ' + sides[state.side], 6);
+  if (state.missionId === 1 && state.round === state.maxRounds / 2 + 1)
+    note('Troca de lados • Você agora é ' + sides[state.side], 6);
 }
 function endRound(s, msg) {
   if (state.phase !== 'live') return;
+  state.assessment.saved += clamp(
+    (state.missionId === 2
+      ? state.bomb.left
+      : state.missionId === 10
+        ? state.objectiveState.firstControl || 0
+        : state.clock) / missionTime(dossier()),
+    0,
+    1,
+  );
   state.phase = 'ended';
   state.winner = s;
   state.reason = msg;
   state.score[s]++;
   state.endTime = state.now + 4.4;
   payTeams(s);
-  if (state.missionId === 10) state.score = [...state.objectiveState.kills];
+  if (state.missionId === 10) state.score = [...state.objectiveState.points];
+  if (state.missionId === 7 && s === 1) state.maxRounds = state.round;
   const best = state.players
     .filter((a) => a.side === s)
     .sort((a, b) => b.roundKills - a.roundKills || b.totalDmg - a.totalDmg)[0];
@@ -794,7 +1035,7 @@ function canAct(p) {
   return p.side
     ? state.bomb.owner === p && !state.bomb.planted && inSite(p) >= 0
     : state.bomb.planted &&
-        dist(p, state.bomb.pos) < 2.1 &&
+        inZone(p, state.bomb.pos, 2.1) &&
         (!state.bomb.defuser || state.bomb.defuser === p) &&
         clear(eye(p), state.bomb.pos.clone().add(V(0, 0.15, 0)), false);
 }
@@ -869,7 +1110,10 @@ function objective(dt) {
 }
 
 export {
+  advanceIntel,
+  alarm,
   canAct,
+  carrying,
   dossier,
   installMissions,
   interact,

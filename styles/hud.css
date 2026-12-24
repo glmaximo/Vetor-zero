@@ -395,3 +395,42 @@ kbd {
     font-size: 13px;
   }
 }
+
+#grade {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  border-block: 1px solid #ffffff35;
+  padding: 18px 0;
+  color: #e1e9f0;
+  font: 600 15px/1.65 UI;
+}
+#grade strong {
+  background: #f5843a;
+  color: #101822;
+  display: grid;
+  place-items: center;
+  width: 86px;
+  height: 88px;
+  font: 900 italic 66px Cond;
+  clip-path: polygon(0 0, 100% 0, 100% 80%, 50% 100%, 0 80%);
+}
+#panel {
+  overscroll-behavior: contain;
+}
+#hud {
+  touch-action: none;
+}
+#shop .back {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+@media (max-height: 540px) {
+  #keyGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #grade {
+    font-size: 12px;
+  }
+}

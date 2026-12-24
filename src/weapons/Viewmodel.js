@@ -1,7 +1,7 @@
 import { $, PI, V, botModels, clamp, puffs, rnd, state, weapons } from '../core/Context.js';
 import { pbr } from '../core/Engine.js';
 import { T } from '../core/Three.js';
-import { animateAgents, model } from '../entities/CharacterModel.js';
+import { animateAgents, firstBody, model } from '../entities/CharacterModel.js';
 import { ball, box, colouredGeometry, cyl, group, mesh, rod } from '../maps/MapBuilder.js';
 import { guns } from './WeaponCatalog.js';
 // Armas e personagens procedurais em escala de jogo.
@@ -111,7 +111,23 @@ function buildGun(id) {
     bolt = group(root),
     can = group(root),
     muzzle = -0.27;
-  if (rifle || pistol) {
+  if (id === 'law' || id === 'm9') {
+    const tube = id === 'law';
+    muzzle = tube ? -0.68 : -0.82;
+    barrel(tube ? M.olive : steel, 0, -0.238, tube ? 0.081 : 0.049, 0.92);
+    for (let k = 0; k < 6; k++)
+      barrel(k === 3 ? M.orange : black, 0, 0.132 - 0.148 * k, tube ? 0.087 : 0.054, 0.028);
+    barrel(edge, 0, muzzle + 0.06, tube ? 0.09 : 0.064, 0.135);
+    if (!tube) {
+      barrel(M.brass, -0.044, -0.45, 0.018, 0.69);
+      cyl(g, M.red, 0.058, -0.061, -0.166, 0.052, 0.25);
+      b(M.brass, 0, 0.058, -0.162, 0.072, 0.035, 0.118);
+    }
+    b(black, 0, -0.125, 0.031, 0.051, 0.143, 0.07);
+    b(edge, 0, 0.12, -0.33, 0.035, 0.095, 0.035);
+    glove(0.005, -0.127, 0.036, true);
+    glove(-0.049, -0.088, -0.38, false);
+  } else if (rifle || pistol) {
     b(black, 0, -0.089, 0.017, 0.049, 0.142, 0.073, -0.24, 0.008);
     b(edge, 0, -0.15, 0.036, 0.058, 0.018, 0.086);
     b(black, 0, -0.067, -0.056, 0.023, 0.012, 0.077);
@@ -457,6 +473,7 @@ function makeModels() {
   state.bombMesh.userData.led = led;
 }
 function viewModels(p, dt) {
+  firstBody(p);
   animateAgents(p, dt);
   state.bombMesh.visible = !!state.bomb.pos;
   state.bombMesh.userData.led.visible = state.bomb.planted && state.now - state.bomb.lastBeep < 0.128;
@@ -536,7 +553,7 @@ function animateWeapon(p, dt) {
     travel = inspect * (1 - state.inspecting / 2.5);
   let speed = p.speed / 5,
     sideKick = p.id === 'dual' && p.leftShot ? 0 : kick;
-  ob.visible = !state.zoom;
+  ob.visible = true;
   ob.position.set(
     0.173 + Math.sin(p.step) * speed * 0.012 + state.swX - 0.067 * load - 0.14 * swing + 0.018 * inspect,
     (g.bolt ? -0.218 : small ? -0.134 : -0.161) -
@@ -555,6 +572,10 @@ function animateWeapon(p, dt) {
     0.136 + 0.45 * load + 0.61 * swing + state.swX * 0.48 + inspect * 1.37,
     -0.026 - 0.68 * load - 0.6 * swing + 0.95 * inspect - 1.6 * travel,
   );
+  if (state.zoom) {
+    ob.position.set(0, -0.41, -0.51 + 0.031 * kick);
+    ob.rotation.set(0.016, 0, 0);
+  }
   state.hand.can.visible = p.id === 'usp' && p.bag[p.slot].sil;
   for (let part of [
     state.hand.g,
@@ -573,6 +594,9 @@ function animateWeapon(p, dt) {
           : state.gunMaterial;
   }
   poseMag(state.hand, p.id, r, pump, sideKick);
+  const reachDoor = Math.sin((PI * (p.reach || 0)) / 0.47);
+  state.hand.handL.position.z -= 0.24 * reachDoor;
+  state.hand.handL.position.y += 0.134 * reachDoor;
   state.hand.handL.position.x -= inspect * 0.027;
   state.hand.handL.position.z -= inspect * 0.066;
   state.hand.handL.rotation.z += inspect * 0.28;
@@ -655,7 +679,8 @@ function applyFinish(model) {
       if (which === 1) co.set(a > 0 ? 0x4e585f : 0x18232d);
       if (which === 2) co.set(light < 0.009 ? 0x352414 : 0xffb520);
       if (which === 3) co.set(a > 0.52 ? 0xd5b880 : a < -0.61 ? 0x574d3d : 0x97804c);
-      if (which === 4) co.set(a > 0.62 ? 0x14fbea : a < -0.76 ? 0xf12c95 : 0x23123b);
+      if (which === 4)
+        co.set(Math.sin(z * 96 + Math.cos(74 * y + 32 * x) * 1.1) > -0.24 ? 0xff6709 : 0x121519);
       co.multiplyScalar(0.78 + light * 0.9);
       c.setXYZ(i, co.r, co.g, co.b);
     }

@@ -49,7 +49,13 @@ function model(team, index) {
     legs.push({ leg, knee, i });
     arms.push(joint(chest, i * 0.237, 0.388, 0));
   }
+  const elbows = arms.map((a, j) => joint(a, j ? 0.08 : -0.08, -0.225, -0.161));
   if (!rigs[team]) {
+    for (let i = -2; i <= 2; i++)
+      for (let j = 0; j < 3; j++)
+        box(chest, team ? M.olive : M.iron, 0.072 * i, 0.334 + 0.036 * j, -0.181, 0.067, 0.017, 0.027);
+    box(chest, team ? M.olive : M.gunblue, 0, 0.29, 0.274, 0.36, 0.395, 0.21, 0, 0, 0, 0.039);
+    for (let i of [-1, 1]) box(chest, M.boot, 0.124 * i, 0.28, 0.383, 0.035, 0.337, 0.028);
     const pant = team ? M.tan : M.fabricSuit,
       vest = team ? M.boot : M.dark;
     box(chest, team ? M.tan : M.ally, 0, 0.342, team ? 0.318 : 0.263, 0.17, 0.058, 0.017);
@@ -82,16 +88,12 @@ function model(team, index) {
     ball(head, team ? M.boot : M.black, 0, 0, 0, 0.144, 0.181, 0.153, 10);
     box(head, team ? M.skin : M.glass, 0, 0.013, -0.121, 0.255, 0.074, 0.081, 0, 0, 0, 0.023);
     if (!team) {
-      ball(head, M.gunblue, 0, 0.09, 0.008, 0.17, 0.123, 0.183, 12);
-      cyl(head, d, 0, 0.05, 0, 0.177, 0.052, 0, 0, 12, 0.172).scale.z = 1.08;
-      for (let j of [-1, 1]) {
-        box(head, M.black, 0.064 * j, 0.122, 0.14, 0.048, 0.04, 0.037, -0.29);
-        box(head, M.iron, 0.116 * j, 0.077, 0.135, 0.032, 0.027, 0.023, -0.29);
+      rod(head, M.iron, V(-0.165, 0.014, -0.038), V(-0.123, -0.086, -0.18), 0.008);
+      ball(head, M.black, -0.12, -0.08, -0.182, 0.022, 0.018, 0.027);
+      for (let i of [-1, 1]) {
+        box(head, M.olive, i * 0.174, 0, 0.008, 0.039, 0.106, 0.083, 0, 0, 0, 0.015);
+        box(head, M.iron, i * 0.19, 0.022, 0, 0.009, 0.066, 0.055);
       }
-      box(head, M.ally, 0, 0.013, 0.15, 0.141, 0.089, 0.035);
-      box(head, b, 0, 0.043, 0.171, 0.144, 0.023, 0.014);
-      box(head, d, 0, 0.059, -0.095, 0.341, 0.045, 0.207);
-      box(head, M.iron, 0, 0.116, -0.166, 0.085, 0.077, 0.035);
       box(head, M.blue, 0, 0.01, -0.165, 0.237, 0.047, 0.014);
       box(head, M.sky, 0, 0.027, -0.174, 0.211, 0.007, 0.005);
       for (let i of [-1, 1]) box(head, M.black, i * 0.154, -0.009, 0.012, 0.061, 0.137, 0.095);
@@ -134,15 +136,17 @@ function model(team, index) {
         end = V(j ? -0.106 : 0.278, -0.013, j ? -0.29 : -0.526),
         el = V(i * 0.08, -0.225, -0.161);
       rod(a, f, V(), el, 0.092, 9, 0.108);
-      rod(a, f, el, end, 0.067, 8, 0.096);
+      let fore = elbows[j],
+        tip = end.clone().sub(el);
+      rod(fore, f, V(), tip, 0.067, 8, 0.096);
       ball(a, f, 0, -0.028, 0, 0.116, 0.117, 0.115, 8);
       rod(a, d, V(i * 0.033, -0.101, -0.07), V(i * 0.05, -0.135, -0.097), 0.106, 9, 0.107);
-      rod(a, b, el, el.clone().lerp(end, 0.215), 0.098, 8, 0.103);
-      rod(a, M.boot, end.clone().lerp(el, 0.24), end, 0.081, 8, 0.079);
+      rod(fore, b, V(), tip.clone().multiplyScalar(0.215), 0.098, 8, 0.103);
+      rod(fore, M.boot, tip.clone().multiplyScalar(0.76), tip, 0.081, 8, 0.079);
       box(a, team ? M.brass : M.strip, i * 0.112, -0.05, -0.032, 0.022, 0.061, 0.114);
-      ball(a, b, end.x, end.y, end.z, 0.073, 0.084, 0.08, 8);
+      ball(fore, b, tip.x, tip.y, tip.z, 0.073, 0.084, 0.08, 8);
       for (let k = 0; k < 3; k++)
-        box(a, d, end.x + i * 0.043, end.y + 0.019 - k * 0.027, end.z - 0.045, 0.043, 0.021, 0.057);
+        box(fore, d, tip.x + i * 0.043, tip.y + 0.019 - k * 0.027, tip.z - 0.045, 0.043, 0.021, 0.057);
       box(a, vest, i * 0.08, -0.018, 0.023, 0.053, 0.175, 0.176, -0.19, 0, -i * 0.49, 0.019);
     });
     if (team) box(chest, M.tan, 0, 0.26, -0.233, 0.064, 0.55, 0.023, 0, 0, -0.59);
@@ -194,7 +198,8 @@ function model(team, index) {
   badge.castShadow = false;
   const cover = box(chest, M.iron, 0, 0.012, -0.512, 0.79, 1.11, 0.059);
   cover.castShadow = false;
-  return { weapon, badge, cover, r, skin, ghost, hip, chest, head, legs, arms, shade };
+  const helmet = helmetPart(head, team);
+  return { helmet, elbows, weapon, badge, cover, r, skin, ghost, hip, chest, head, legs, arms, shade };
 }
 // O perfil distante reutiliza a cor e as dimensões características de cada família.
 const longRangeGeometry = new Map();
@@ -227,7 +232,7 @@ function animateAgents(p, dt) {
     forward = polar(p.yaw, p.pitch),
     cone = Math.cos(Math.atan(Math.tan((state.camera.fov * PI) / 360) * Math.hypot(state.camera.aspect, 1)));
   for (const u of state.players) {
-    let { weapon, badge, cover, r, skin, ghost, hip, chest, head, arms, legs, shade } =
+    let { helmet, elbows, weapon, badge, cover, r, skin, ghost, hip, chest, head, arms, legs, shade } =
         botModels[u.side * 6 + (u.i % state.squad)],
       t = state.now - u.deadAt,
       dead = !u.hp;
@@ -235,7 +240,7 @@ function animateAgents(p, dt) {
       dir = q.clone().sub(e),
       d = dir.length(),
       ally = !dead && p.side === u.side && d < 14;
-    if (p === u || t > 6 || dir.dot(forward) < d * cone - 2) {
+    if (u.dormant || p === u || t > 6 || dir.dot(forward) < d * cone - 2) {
       r.visible = false;
       continue;
     }
@@ -290,6 +295,9 @@ function animateAgents(p, dt) {
       : u.reload
         ? Math.sin(PI * (1 - u.reload / guns[u.id].reload))
         : 0;
+    helmet.visible = u.helmet && !dead;
+    elbows[0].rotation.x = load * 1.15;
+    elbows[1].rotation.x = -0.26 * load;
     weapon.rotation.x = -load * 0.41;
     arms[0].rotation.set(-0.97 * load + fall * 1.43, 0.31 * load, fall * 0.83);
     arms[1].rotation.set(0.41 * load + fall * 1.1, 0, -fall * 0.96);
@@ -305,5 +313,42 @@ function animateAgents(p, dt) {
     }
   }
 }
+function helmetPart(parent, team) {
+  const a = group(parent),
+    m = team ? state.mat.olive : state.mat.gunblue;
+  ball(a, m, 0, 0.098, 0.008, 0.174, 0.133, 0.184);
+  cyl(a, state.mat.dark, 0, 0.058, 0, 0.177, 0.049, 0, 0, 12, 0.172).scale.z = 1.08;
+  box(a, state.mat.iron, 0, 0.11, -0.165, 0.083, 0.075, 0.036);
+  for (let i of [-1, 1]) {
+    box(a, state.mat.dark, i * 0.148, 0.127, 0.014, 0.029, 0.038, 0.144);
+    for (let k = -2; k <= 2; k++) box(a, m, i * 0.163, 0.128, 0.01 + 0.028 * k, 0.015, 0.026, 0.014);
+  }
+  joinColour(a, state.gunSimple);
+  return a;
+}
 
-export { animateAgents, model };
+function firstBody(p) {
+  if (!state.ownLegs) {
+    state.ownLegs = group(state.scene);
+    for (const i of [-1, 1]) {
+      let a = group(state.ownLegs, i * 0.126, 0.86, 0.042);
+      cyl(a, state.mat.fabricSuit, 0, -0.219, 0, 0.098, 0.45, 0, 0, 10, 0.126);
+      cyl(a, state.mat.olive, 0, -0.572, -0.03, 0.091, 0.388);
+      box(a, state.mat.dark, 0, -0.401, -0.107, 0.158, 0.189, 0.068, 0, 0, 0, 0.027);
+      box(a, state.mat.boot, 0, -0.777, -0.088, 0.19, 0.167, 0.356, 0, 0, 0, 0.037);
+      joinColour(a, state.gunSimple);
+    }
+  }
+  state.ownLegs.visible = p.hp > 0 && p.pitch < -0.62 && !state.zoom;
+  if (state.ownLegs.visible) {
+    state.ownLegs.position.set(p.x, p.y, p.z);
+    state.ownLegs.rotation.y = p.yaw;
+    state.ownLegs.children.forEach((a, j) => {
+      a.rotation.x = (j ? 1 : -1) * Math.sin(p.step) * p.speed * 0.09 + p.duck * 0.46;
+      a.position.y = 0.86 - p.duck * 0.27;
+      a.scale.y = 1 - p.duck * 0.29;
+    });
+  }
+}
+
+export { animateAgents, firstBody, helmetPart, model };

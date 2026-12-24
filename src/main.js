@@ -3,17 +3,28 @@ import { configureLight, installSettings } from './config/settings.js';
 import { $, botModels, clamp, clouds, ctx, fx, keys, markers, missiles, state } from './core/Context.js';
 import { initGraphics } from './core/Engine.js';
 import { installInput, lock, release, turn } from './core/InputManager.js';
+import { installTouch, releaseTouch, touchEnabled, touchFrame } from './core/MobileControls.js';
 import { drawFx, projectiles, resetTools, settleLoot } from './core/ObjectPool.js';
 import { updateBot } from './entities/BotAI.js';
 import { playerStep, render } from './entities/Player.js';
-import { objectiveProps, restorePanels } from './maps/TacticalMap.js';
-import { dossier, installMissions, newRound, objective, startMatch } from './missions/MissionManager.js';
+import { objectiveProps, restorePanels, updateDoors } from './maps/TacticalMap.js';
+import {
+  advanceIntel,
+  dossier,
+  installMissions,
+  newRound,
+  objective,
+  startMatch,
+} from './missions/MissionManager.js';
 import { showShop } from './ui/BuyMenu.js';
+import { showGrade } from './ui/HUDManager.js';
 import { cooldown } from './weapons/WeaponSystem.js';
 installSettings();
 installInput();
+installTouch();
 
 function modal(id) {
+  document.body.classList.remove('playing');
   state.screenMode = id;
   release();
   $('overlay').hidden = false;
@@ -21,7 +32,10 @@ function modal(id) {
   $('panel').classList.toggle('wide', id === 'shop' || id === 'controls');
   $('panel').scrollTop = 0;
   $('close').hidden = id === 'finished';
-  if (id === 'shop') showShop();
+  if (id === 'shop') {
+    showShop();
+    if (state.missionId === 7 && state.round > 1) waveBuy(performance.now());
+  }
   if (id === 'pause')
     $('status').textContent =
       'Rodada ' +
@@ -38,9 +52,19 @@ function modal(id) {
         : '');
   if (state.ac) state.ac.suspend().catch(() => {});
 }
+function waveBuy(before) {
+  if (state.screenMode !== 'shop' || state.missionId !== 7 || state.round < 2) return;
+  const ms = performance.now();
+  state.frozen = Math.max(0, state.frozen - (ms - before) / 1000);
+  $('shopInfo').textContent = 'Próxima onda em ' + Math.ceil(state.frozen) + ' s';
+  if (state.frozen <= 0) resume();
+  else requestAnimationFrame(() => waveBuy(ms));
+}
 function goHome() {
+  document.body.classList.remove('playing');
   state.screenMode = 'home';
   release();
+  if (state.ownLegs) state.ownLegs.visible = false;
   state.phase = 'idle';
   $('overlay').hidden = true;
   $('home').hidden = false;
@@ -57,12 +81,17 @@ function closePanel() {
 }
 function finishMatch() {
   state.phase = 'finished';
+  showGrade();
   $('verdict').textContent =
-    state.score[state.side] === state.score[1 - state.side]
-      ? 'Empate'
-      : state.score[state.side] > state.score[1 - state.side]
-        ? 'Vitória'
-        : 'Derrota';
+    state.missionId === 7
+      ? state.score[1]
+        ? 'Derrota'
+        : 'Vitória'
+      : state.score[state.side] === state.score[1 - state.side]
+        ? 'Empate'
+        : (state.missionId === 7 ? !state.score[1] : state.score[state.side] > state.score[1 - state.side])
+          ? 'Vitória'
+          : 'Derrota';
   $('summary').textContent =
     state.round +
     (state.round === 1 ? ' rodada' : ' rodadas') +
@@ -73,16 +102,19 @@ function finishMatch() {
     '   /   D ' +
     state.me.deaths +
     '. ' +
-    (state.score[state.side] > state.score[1 - state.side]
+    ((state.missionId === 7 ? !state.score[1] : state.score[state.side] > state.score[1 - state.side])
       ? 'Recompensa de ' + dossier().reward + ' XP.'
       : '');
-  if (state.score[state.side] > state.score[1 - state.side]) awardXP();
+  if (state.missionId === 7 ? !state.score[1] : state.score[state.side] > state.score[1 - state.side])
+    awardXP();
   $('finalScore').textContent = 'CT  ' + state.score[0] + '  ×  ' + state.score[1] + '  TR';
   modal('finished');
 }
 
 function resume() {
+  document.body.classList.add('playing');
   state.screenMode = 'play';
+  releaseTouch();
   $('overlay').hidden = true;
   $('home').hidden = true;
   keys.clear();
@@ -149,12 +181,16 @@ $('screen').onclick = async () => {
 
 function simulate(dt) {
   state.now += dt;
+  updateDoors(dt);
   state.inspecting = Math.max(0, state.inspecting - dt);
   state.screenShake *= Math.exp(-dt * 7);
   if (state.phase === 'ended') {
     settleLoot(dt);
     if (state.now > state.endTime) {
-      if (state.round >= state.maxRounds || (state.missionId === 1 && Math.max(...state.score) >= 13))
+      if (
+        state.round >= state.maxRounds ||
+        (state.missionId === 1 && Math.max(...state.score) > state.maxRounds / 2)
+      )
         finishMatch();
       else newRound();
     }
@@ -168,6 +204,7 @@ function simulate(dt) {
     return;
   }
   state.elapsed += dt;
+  advanceIntel(dt);
   if (state.me.hp) playerStep(dt);
   for (let p of state.players) if (p !== state.me && p.hp) updateBot(p, dt);
   projectiles(dt);
@@ -177,6 +214,14 @@ function simulate(dt) {
 function loop(ms) {
   if (state.screenMode !== 'play') return;
   try {
+    if (touchEnabled() && innerHeight > innerWidth) {
+      state.last = ms;
+      releaseTouch();
+      keys.clear();
+      state.mouseDown = state.tap = false;
+      state.frameId = requestAnimationFrame(loop);
+      return;
+    }
     const dt = clamp((ms - state.last) / 1000, 0, 0.05);
     state.last = ms;
     state.count++;
@@ -185,6 +230,7 @@ function loop(ms) {
       state.mark = ms;
       state.count = 0;
     }
+    touchFrame(dt);
     turn(
       (keys.has('ArrowRight') - keys.has('ArrowLeft')) * dt * 1040,
       (keys.has('ArrowDown') - keys.has('ArrowUp')) * dt * 680,
@@ -223,8 +269,8 @@ function fly(ms) {
   if (state.screenMode === 'home' && ms - state.previousPaint > 41) {
     state.lobbyTime += clamp((ms - state.previousPaint) / 1000, 0, 0.1);
     const t = state.lobbyTime * 0.036 + state.selectedOp * 0.085;
-    state.camera.position.set(3.21 * Math.cos(t), 7.67 + Math.sin(t * 1.52) * 0.76, 17 + 5.8 * Math.sin(t));
-    state.camera.lookAt(-3.9, 3.35, -6.73);
+    state.camera.position.set(-18 + 42 * Math.sin(t), 16 + Math.sin(t * 1.52) * 3, -23 + 42 * Math.cos(t));
+    state.camera.lookAt(-18 - 11 * Math.cos(t), 12, -23 + 11 * Math.sin(t));
     state.post.draw(false);
     state.previousPaint = ms;
   }

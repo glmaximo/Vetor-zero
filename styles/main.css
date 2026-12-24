@@ -1,15 +1,13 @@
 @font-face {
   font-family: Cond;
-  src: url("../assets/fonts/barlow-condensed-latin-900-italic.woff2")
-    format("woff2");
+  src: url("../assets/fonts/barlow-condensed-latin-900-italic.woff2") format("woff2");
   font-weight: 900;
   font-style: italic;
   font-display: swap;
 }
 @font-face {
   font-family: Cond;
-  src: url("../assets/fonts/barlow-condensed-latin-700-normal.woff2")
-    format("woff2");
+  src: url("../assets/fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -23,8 +21,7 @@
 }
 @font-face {
   font-family: Mono;
-  src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2")
-    format("woff2");
+  src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -277,21 +274,8 @@ select:hover {
 #shade {
   z-index: -1;
   background:
-    linear-gradient(
-      90deg,
-      #070e16fb,
-      #09121ddc 26%,
-      #0c172162 54%,
-      #09131a0f 80%
-    ),
-    linear-gradient(
-      180deg,
-      #07111ce8,
-      #09132014 23%,
-      #070f190c 45%,
-      #070f19c2 72%,
-      #070e16 92%
-    );
+    linear-gradient(90deg, #070e16fb, #09121ddc 26%, #0c172162 54%, #09131a0f 80%),
+    linear-gradient(180deg, #07111ce8, #09132014 23%, #070f190c 45%, #070f19c2 72%, #070e16 92%);
 }
 header {
   height: clamp(56px, 9vh, 90px);
@@ -558,12 +542,7 @@ main {
   position: absolute;
   inset: 0;
   content: "";
-  background: linear-gradient(
-    178deg,
-    #0b162835 12%,
-    #0b141b22 36%,
-    #09111bf7 97%
-  );
+  background: linear-gradient(178deg, #0b162835 12%, #0b141b22 36%, #09111bf7 97%);
 }
 .card > * {
   position: relative;
@@ -707,9 +686,7 @@ main {
     display: none;
   }
   #shade {
-    background:
-      linear-gradient(90deg, #070e16d6, #09121d70),
-      linear-gradient(0deg, #070e16ef, transparent);
+    background: linear-gradient(90deg, #070e16d6, #09121d70), linear-gradient(0deg, #070e16ef, transparent);
   }
 }
 @media (max-height: 520px) {
@@ -810,5 +787,32 @@ body.twilight:after {
   }
   #home #cameraTag {
     display: none;
+  }
+}
+
+#track .card {
+  touch-action: pan-y;
+}
+#home .opline {
+  letter-spacing: 0.1em;
+}
+#home .missionGoal {
+  max-width: 610px;
+}
+#home select:disabled {
+  color: #e4e9ec;
+  opacity: 0.8;
+}
+#home .wordmark i {
+  color: #ff843a;
+}
+@media (min-width: 981px) and (min-height: 650px) {
+  #opTitle {
+    font-size: clamp(47px, min(6vw, 9vh), 98px);
+    line-height: 0.93;
+    max-width: 58vw;
+  }
+  #home .choices {
+    margin: 2vh 0;
   }
 }

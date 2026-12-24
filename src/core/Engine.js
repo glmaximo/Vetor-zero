@@ -1,9 +1,10 @@
-import { $, canvas, clamp, clouds, hud, lerp, pr, state, view } from './Context.js';
+import { $, PI, canvas, clamp, clouds, hud, lerp, pr, state, view } from './Context.js';
+import { touchEnabled } from './MobileControls.js';
 import { fogVisibility, holeRadius, prepareFx } from './ObjectPool.js';
 import { T } from './Three.js';
 import { initNav } from '../entities/BotAI.js';
-import { lastCull, tuneMaps, visibility } from '../maps/MapBuilder.js';
-import { makeMap } from '../maps/TacticalMap.js';
+import { box, cyl, group, lastCull, mesh, tuneMaps, visibility } from '../maps/MapBuilder.js';
+import { lamps, makeMap } from '../maps/TacticalMap.js';
 import { makeModels } from '../weapons/Viewmodel.js';
 function tex(c, wrap = false) {
   let t = new T.CanvasTexture(c);
@@ -229,7 +230,7 @@ function environment() {
   state.scene.environmentIntensity = 0.34;
   state.vm.environmentIntensity = 0.85;
   state.sky = new T.Mesh(
-    new T.SphereGeometry(140, 20, 12),
+    new T.SphereGeometry(340, 20, 12),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
@@ -239,8 +240,8 @@ function environment() {
       fragmentShader: `varying vec3 ray;uniform float evening;
  void main(){
   vec3 a=normalize(ray); float v=max(a.y,0.);
-  vec3 col=mix(vec3(1.52,1.25,.94),vec3(.16,.47,.83),pow(smoothstep(.0,.66,v),.42));
-  float s=max(0.,dot(a,normalize(vec3(-28.,42.,19.))));
+  vec3 col=mix(vec3(1.43,.85,.52),vec3(.155,.36,.63),pow(smoothstep(.0,.66,v),.42));
+  float s=max(0.,dot(a,normalize(vec3(19.,11.,-60.))));
   col+=vec3(1.,.81,.56)*(.6*pow(s,12.)+6.*pow(s,540.)+10.*smoothstep(.9995,.9997,s));
   vec3 sunset=mix(vec3(.89,.39,.235),vec3(.065,.12,.29),smoothstep(.0,.35,v));
   gl_FragColor=vec4(mix(col,sunset,evening),1.);
@@ -252,9 +253,9 @@ function environment() {
   state.scene.fog = new T.FogExp2(0xffdcc0, 0.0108);
   state.scene.add(new T.HemisphereLight(0xd5e9ff, 0xf4c38d, 1.33));
   state.sun = new T.DirectionalLight(0xffebc7, 2.9);
-  state.sun.position.set(-28, 42, 19);
+  state.sun.position.set(52, 92, -118);
   state.sun.castShadow = true;
-  Object.assign(state.sun.shadow.camera, { left: -46, right: 46, top: 45, bottom: -45, near: 1, far: 110 });
+  Object.assign(state.sun.shadow.camera, { left: -98, right: 98, top: 97, bottom: -97, near: 1, far: 290 });
   state.sun.shadow.camera.updateProjectionMatrix();
   state.sun.shadow.normalBias = 0.026;
   state.sun.shadow.bias = -0.00022;
@@ -376,10 +377,13 @@ function pipeline() {
       fx.resolution.value.set(1 / w, 1 / h);
     },
     draw(show) {
+      localLight();
+      aimOptics(show);
       state.sky.position.copy(state.camera.position);
       state.renderer.autoClear = false;
       visibility(!state.lightMode && state.renderer.shadowMap.needsUpdate);
       fogVisibility();
+      if (show && state.zoom) peripheralView();
       if (state.lightMode) {
         state.renderer.setRenderTarget(null);
         state.renderer.clear();
@@ -455,6 +459,7 @@ function resize() {
   state.W = innerWidth;
   state.H = innerHeight;
   state.scale = clamp(Math.min(state.W / 1366, state.H / 768), 0.72, 1.65);
+  if (touchEnabled()) state.scale = clamp(Math.min(state.W / 1260, state.H / 675), 0.45, 1.3);
   hud.width = state.W;
   hud.height = state.H;
   if (!state.renderer) return;
@@ -469,7 +474,7 @@ function resize() {
   lastCull.fov = -1;
   state.renderer.shadowMap.autoUpdate = false;
   state.renderer.shadowMap.needsUpdate = !state.lightMode;
-  const sz = [1024, 2048, 3072][state.quality];
+  const sz = touchEnabled() ? 1024 : [1024, 2048, 3072][state.quality];
   if (state.sun.shadow.mapSize.x !== sz) {
     state.sun.shadow.mapSize.set(sz, sz);
     if (state.sun.shadow.map) {
@@ -497,7 +502,7 @@ function initGraphics() {
   state.renderer.shadowMap.type = T.PCFSoftShadowMap;
   state.scene = new T.Scene();
   state.vm = new T.Scene();
-  state.camera = new T.PerspectiveCamera(73, 1, 0.045, 180);
+  state.camera = new T.PerspectiveCamera(73, 1, 0.045, 400);
   state.camera.rotation.order = 'YXZ';
   state.vcam = new T.PerspectiveCamera(62, 1, 0.012, 5);
   palettes();
@@ -562,23 +567,120 @@ function staticShader(m) {
    #endif
    vec3 light=vec3(.48,.52,.59)+vec3(.92,.79,.67)*lambert;
    vTint=pow(max(paint*light,vec3(0.)),vec3(.4545));
-   vTint*=mix(vec3(1.),vec3(.65,.74,1.),evening);vSt=uv;haze=clamp((-pos.z-9.)*.0045,0.,.41);
+   vec3 wp=(modelMatrix*localPos).xyz;
+   if(abs(abs(wp.x)-36.)<12.4 && wp.z<-69.9 && wp.z>-94.1 && wp.y<8.)vTint*=vec3(1.22,.96,.79);
+   vTint*=mix(vec3(1.),vec3(.50,.59,.95),evening);vSt=uv;haze=clamp((-pos.z-11.)*.00345,0.,.56);
    ${occ ? 'aoUv=uv1;' : ''}
    gl_Position=projectionMatrix*pos;
   }`,
     fragmentShader: `
-  uniform sampler2D albedo;
+  uniform sampler2D albedo;uniform float evening;
   varying vec3 vTint; varying vec2 vSt; varying float haze;
   ${occ ? 'uniform sampler2D smap;varying vec2 aoUv;' : ''}
   void main(){
    vec4 lit=vec4(vTint,1.);
    ${m.map ? 'lit*=texture2D(albedo,vSt);' : ''}
    ${occ ? 'lit.rgb*=.31+.69*texture2D(smap,aoUv).rgb;' : ''}
-   lit.rgb=mix(lit.rgb,vec3(1.,.866,.75),haze);
+   lit.rgb=mix(lit.rgb,mix(vec3(.99,.781,.596),vec3(.25,.28,.44),evening),haze);
    
    gl_FragColor=lit;
   }`,
   });
+}
+
+const searchBeams = [];
+function localLight() {
+  if (!state.warm) {
+    state.warm = new T.PointLight(0xffb055, 0, 8);
+    state.scene.add(state.warm);
+    for (let i = 0; i < 2; i++) {
+      let beam = new T.SpotLight(0xffecbc, 0, 62, 0.31, 0.65, 1.3);
+      searchBeams.push(beam);
+      state.scene.add(beam, beam.target);
+    }
+  }
+  const e = state.camera.position;
+  let best = 130,
+    near;
+  for (let light of lamps) {
+    let d = light.distanceToSquared(e);
+    if (d < best) {
+      best = d;
+      near = light;
+    }
+  }
+  if (near) state.warm.position.copy(near);
+  state.warm.intensity = near ? clamp((120 - best) / 3, 0, 27) : 0;
+  searchBeams.forEach((s, i) => {
+    s.intensity =
+      state.phase === 'live' && state.missionId === 4 && state.objectiveState?.alerts === 2 ? 1900 : 0;
+    if (s.intensity) {
+      s.position.set(state.me.x + (i ? 13 : -13), 18, state.me.z - 10);
+      s.target.position.set(
+        state.me.x + Math.sin(state.now * 1.4 + i) * 5,
+        0,
+        state.me.z + Math.cos(state.now) * 3,
+      );
+    }
+  });
+}
+// Renderização dupla na mira. O primeiro passe cobre apenas o campo periférico,
+// o segundo usa a distância focal da óptica e a resolução selecionada pelo jogador.
+
+function aimOptics(show) {
+  if (!state.optics) {
+    const g = group(state.vm),
+      outer = new T.PerspectiveCamera(73, 1, 0.045, 400),
+      target = new T.WebGLRenderTarget(416, 234);
+    const rim = new T.MeshStandardMaterial({ color: 0x252f39, metalness: 0.68, roughness: 0.47 });
+    const edge = new T.MeshBasicMaterial({ color: 0x14181c });
+    mesh(g, new T.TorusGeometry(0.13, 0.012, 12, 96), rim, 0, 0, -0.3);
+    mesh(g, new T.TorusGeometry(0.127, 0.003, 6, 96), edge, 0, 0, -0.288);
+    for (let j = 0; j < 4; j++) {
+      const a = (j * PI) / 2;
+      box(g, rim, 0.152 * Math.cos(a), 0.152 * Math.sin(a), -0.312, 0.038, 0.052, 0.068, 0, 0, a, 0.005);
+      cyl(g, edge, 0.152 * Math.cos(a), 0.152 * Math.sin(a), -0.273, 0.008, 0.01, PI / 2);
+    }
+    const m = new T.ShaderMaterial({
+      uniforms: { image: { value: target.texture }, aspect: { value: 1 } },
+      depthWrite: false,
+      depthTest: false,
+      vertexShader: 'varying vec2 st;void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: `varying vec2 st;uniform sampler2D image;uniform float aspect;
+   void main(){
+    float r=length((st-.5)*vec2(aspect,1.));if(r<.354)discard;
+    vec2 stepV=vec2(.002/aspect,.002);
+    vec3 c=(texture2D(image,st-stepV).rgb+texture2D(image,st+stepV).rgb+texture2D(image,st+vec2(stepV.x,-stepV.y)).rgb+texture2D(image,st-vec2(stepV.x,-stepV.y)).rgb)*.25;
+    gl_FragColor=vec4(c*(.46-smoothstep(.34,.89,r)*.28),1.);
+    #include <colorspace_fragment>
+   }`,
+    });
+    let screen = mesh(g, new T.PlaneGeometry(2, 2), m, 0, 0, -1);
+    screen.renderOrder = -9;
+    screen.frustumCulled = false;
+    state.optics = { g, outer, target, m };
+  }
+  state.optics.g.visible = !!(show && state.zoom);
+}
+function peripheralView() {
+  const { outer, target, m } = state.optics;
+  outer.position.copy(state.camera.position);
+  outer.quaternion.copy(state.camera.quaternion);
+  outer.aspect = state.camera.aspect;
+  outer.updateProjectionMatrix();
+  m.uniforms.aspect.value = outer.aspect;
+  fogVisibility(true);
+  target.setSize(Math.round(226 * outer.aspect), 226);
+
+  const main = state.camera;
+  state.camera = outer;
+  visibility(false);
+  state.camera = main;
+  state.renderer.setRenderTarget(target);
+  state.renderer.clear();
+  state.renderer.render(state.scene, outer);
+  fogVisibility();
+  visibility(false);
 }
 
 export { duskFactor, gradientTex, initGraphics, pbr, resize, tex };

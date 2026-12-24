@@ -1,5 +1,6 @@
-import { V, clamp, clouds, inSite, lerp, ramps, solids, state } from './Context.js';
+import { V, clamp, clouds, eye, lerp, point, ramps, solids, state } from './Context.js';
 import { plumeGap } from './ObjectPool.js';
+import { insideBase } from '../maps/TacticalMap.js';
 function addBox(x, z, w, d, h, material = 'stone', base = 0) {
   const b = {
     x,
@@ -18,23 +19,36 @@ function addBox(x, z, w, d, h, material = 'stone', base = 0) {
   solids.push(b);
   return b;
 }
+// As mesmas alturas definem colisão, trilha, chão e linha de visão.
+function terrain(x, z) {
+  if (z < 19 || z > 100) return 0;
+  return (
+    clamp((z - 19) / 17, 0, 1) *
+    clamp((84 - z) / 16, 0, 1) *
+    (0.99 + 0.55 * Math.sin(x * 0.148 + z * 0.108) + 0.38 * Math.cos(z * 0.193 - x * 0.067)) *
+    (0.28 + 0.72 * clamp(Math.abs(x) / 15, 0, 1))
+  );
+}
 function floorAt(x, z) {
-  let y = 0;
-  for (const a of ramps)
-    if (Math.abs(x - a.x) < a.w / 2 && Math.abs(z - a.z) < a.d / 2)
-      y = Math.max(y, a.h * clamp((a.d / 2 - Math.abs(z - a.z)) / a.slope, 0, 1));
-  return y;
+  for (let a of ramps)
+    if (Math.abs(x - a.x) <= a.w * 0.5 && z >= a.z0 && z <= a.z1) return (a.h * (a.z1 - z)) / a.d;
+  return terrain(x, z);
+}
+function supportAt(x, z, y) {
+  let s = floorAt(x, z);
+  for (const b of localBoxes(x, z))
+    if (!b.broken && b.top <= y + 0.15 && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1)
+      s = Math.max(s, b.top);
+  return s;
 }
 function surface(p) {
-  if (p.y > 1.91 && Math.abs(p.x) > 16) return 'wood';
-  for (const r of ramps)
-    if (p.y > 0.01 && Math.abs(p.x - r.x) < r.w * 0.5 && Math.abs(p.z - r.z) < r.d * 0.5)
-      return r.material || 'metal';
-  return Math.abs(p.x) < 5 || Math.abs(p.z) > 20 || inSite(p) >= 0 ? 'stone' : 'sand';
+  if (insideBase(p)) return 'wood';
+  if (p.y > 2 && p.z < 24) return 'metal';
+  return p.z > 20 ? 'sand' : 'stone';
 }
 // Interseção de raio com caixas, com limite de distância. O normal é opcional.
 function slab(o, d, b, limit, normal) {
-  if (b.broken) return Infinity;
+  if (b.broken || b.open) return Infinity;
   let t = -1e6,
     u = limit,
     n = 0,
@@ -67,36 +81,55 @@ function slab(o, d, b, limit, normal) {
   if (normal) normal.set(n === 0 ? s : 0, n === 1 ? s : 0, n === 2 ? s : 0);
   return t;
 }
-function trace(o, d, limit = 110) {
+function terrainHit(o, d, max) {
+  let result = max;
+  if (d.y < 0) result = Math.min(max, -o.y / d.y);
+  if (o.y > 2.05 && o.y + d.y * result > 2.05) return result;
+  if ((o.z < 19 && o.z + d.z * result < 19) || (o.z > 100 && o.z + d.z * result > 100)) return result;
+  let start = 0;
+  if (d.y < 0 && o.y > 2.05) start = (2.05 - o.y) / d.y;
+  const step = Math.min(1.8, result);
+  if (step <= 0) return result;
+  for (let t = start; t < result; ) {
+    let next = Math.min(result, t + step);
+    if (o.y + next * d.y < terrain(o.x + next * d.x, o.z + next * d.z)) {
+      for (let k = 0; k < 9; k++) {
+        let m = (t + next) / 2;
+        if (o.y + m * d.y < terrain(o.x + m * d.x, o.z + m * d.z)) next = m;
+        else t = m;
+      }
+      return next;
+    }
+    t = next;
+  }
+  return result;
+}
+function trace(o, d, limit = 300) {
   let b = null,
     n = V(0, 1, 0);
-  if (d.y < 0) limit = Math.min(limit, -o.y / d.y);
-  for (let k of rayCandidates(o, d, limit)) {
+  for (const k of rayCandidates(o, d, limit)) {
     const t = slab(o, d, k, limit, n);
     if (t < limit) {
       limit = t;
       b = k;
     }
   }
-  // Duas faces inclinadas e passarela de cada rampa.
-  for (let a of ramps)
-    for (let i = -1; i <= 1; i++) {
-      let m = (-i * a.h) / a.slope,
-        c = i ? m * (-a.z - (i * a.d) / 2) : a.h;
-      let t = (m * o.z + c - o.y) / (d.y - m * d.z),
-        z = o.z + t * d.z - a.z;
-      if (
-        t >= 0 &&
-        t < limit &&
-        Math.abs(o.x + t * d.x - a.x) <= a.w / 2 &&
-        Math.abs(z) <= a.d / 2 &&
-        (i ? i * z >= a.d / 2 - a.slope : Math.abs(z) <= a.d / 2 - a.slope)
-      ) {
-        limit = t;
-        b = { material: 'metal' };
-        n.set(0, 1, -m).normalize();
-      }
+  const a = terrainHit(o, d, limit);
+  if (a < limit) {
+    limit = a;
+    b = { material: o.z + a * d.z > 20 ? 'sand' : 'stone' };
+    n.set(0, 1, 0);
+  }
+  for (const r of ramps) {
+    const m = r.h / r.d,
+      t = (m * (r.z1 - o.z) - o.y) / (d.y + m),
+      z = o.z + t * d.z;
+    if (t >= 0 && t < limit && Math.abs(o.x + t * d.x - r.x) < r.w / 2 && z >= r.z0 && z <= r.z1) {
+      limit = t;
+      b = { material: r.material };
+      n.set(0, 1, m).normalize();
     }
+  }
   return { t: limit, b, n, pos: o.clone().addScaledVector(d, limit) };
 }
 function clear(a, b, smoke = true) {
@@ -111,42 +144,43 @@ function clear(a, b, smoke = true) {
       if (v.addScaledVector(d, -t).lengthSq() < f.radius * f.radius * 0.88 && !plumeGap(f, a, d, t))
         return false;
     }
+  if (terrainHit(a, d, len) < len - 0.04) return false;
   for (const k of rayCandidates(a, d, len))
     if (k.material !== 'glass' && slab(a, d, k, len - 0.025) < len) return false;
   return true;
 }
 
 // Grade uniforme de 4 m. Os raios só percorrem células tocadas pelo segmento.
-const obstacleGrid = Array.from({ length: 24 * 24 }, () => []),
+const obstacleGrid = Array.from({ length: 60 * 60 }, () => []),
   queryResult = [];
 
-const tile = (n) => clamp(Math.floor((n + 48) / 4), 0, 23);
+const tile = (n) => clamp(Math.floor((n + 120) / 4), 0, 59);
 function initCollisionGrid() {
   for (const a of obstacleGrid) a.length = 0;
   for (let b of solids) {
     for (let z = tile(b.z0 - 0.48); z <= tile(b.z1 + 0.48); z++)
-      for (let x = tile(b.x0 - 0.48); x <= tile(b.x1 + 0.48); x++) obstacleGrid[z * 24 + x].push(b);
+      for (let x = tile(b.x0 - 0.48); x <= tile(b.x1 + 0.48); x++) obstacleGrid[z * 60 + x].push(b);
   }
   state.gridReady = true;
 }
-const localBoxes = (x, z) => (state.gridReady ? obstacleGrid[tile(x) + tile(z) * 24] : solids);
+const localBoxes = (x, z) => (state.gridReady ? obstacleGrid[tile(x) + tile(z) * 60] : solids);
 function rayCandidates(o, d, len) {
   if (!state.gridReady) return solids;
   let x = tile(o.x),
     z = tile(o.z),
     ex = tile(o.x + d.x * len),
     ez = tile(o.z + d.z * len);
-  if (x === ex && z === ez) return obstacleGrid[x + z * 24];
+  if (x === ex && z === ez) return obstacleGrid[x + z * 60];
   const sx = Math.sign(d.x),
     sz = Math.sign(d.z),
     stepX = Math.abs(4 / d.x),
     stepZ = Math.abs(4 / d.z);
-  let tx = sx ? ((x + (sx > 0 ? 1 : 0)) * 4 - 48 - o.x) / d.x : Infinity,
-    tz = sz ? ((z + (sz > 0 ? 1 : 0)) * 4 - 48 - o.z) / d.z : Infinity;
+  let tx = sx ? ((x + (sx > 0 ? 1 : 0)) * 4 - 120 - o.x) / d.x : Infinity,
+    tz = sz ? ((z + (sz > 0 ? 1 : 0)) * 4 - 120 - o.z) / d.z : Infinity;
   queryResult.length = 0;
   state.rayStamp++;
-  for (let j = 0; j < 48; j++) {
-    for (let b of obstacleGrid[z * 24 + x])
+  for (let j = 0; j < 123; j++) {
+    for (let b of obstacleGrid[z * 60 + x])
       if (b.stamp !== state.rayStamp) {
         queryResult.push(b);
         b.stamp = state.rayStamp;
@@ -173,7 +207,8 @@ function move(p, dx, dz) {
     for (const b of localBoxes(x, z)) {
       if (
         b.broken ||
-        b.top <= p.y + 0.044 ||
+        b.open ||
+        b.top <= p.y + (b.deck ? 0.22 : 0.044) ||
         b.base >= p.y + 1.79 - p.duck * 0.48 ||
         x < b.x0 - r ||
         x > b.x1 + r ||
@@ -210,9 +245,10 @@ function gravity(p, dt) {
     roof = Infinity;
   const height = 1.8 - 0.48 * p.duck;
   for (let b of localBoxes(p.x, p.z)) {
-    if (b.broken || Math.abs(p.x - b.x) > b.w / 2 + 0.262 || Math.abs(p.z - b.z) > b.d / 2 + 0.262) continue;
-    if (p.y >= b.top - 0.06) y = Math.max(y, b.top);
-    if (b.base > p.y + 0.09) roof = Math.min(roof, b.base);
+    if (b.broken || b.open || Math.abs(p.x - b.x) > b.w / 2 + 0.262 || Math.abs(p.z - b.z) > b.d / 2 + 0.262)
+      continue;
+    if (p.y >= b.top - (b.deck ? 0.23 : 0.06)) y = Math.max(y, b.top);
+    if (b.base > p.y + 0.09 && !(b.deck && y > b.base - 0.24)) roof = Math.min(roof, b.base);
   }
   if (roof - p.y < 1.8) p.duck = clamp(Math.max(p.duck, (1.8 - roof + p.y) / 0.48), 0, 1);
   p.vy -= 18 * dt;
@@ -229,11 +265,37 @@ function gravity(p, dt) {
 }
 function accelerate(p, targetX, targetZ, dt) {
   const reverse = p.vx * targetX + p.vz * targetZ < -0.02;
-  const response = p.ground ? (reverse ? 27 : targetX || targetZ ? 15 : 20) : 3.1;
+  const response = p.ground ? (reverse ? 32 : targetX || targetZ ? 15 : 20) : 3.1;
   const k = 1 - Math.exp(-dt * response);
   p.vx = lerp(p.vx, targetX, k);
   p.vz = lerp(p.vz, targetZ, k);
   if (p.ground && Math.hypot(p.vx, p.vz) < 0.13 && !targetX && !targetZ) p.vx = p.vz = 0;
+}
+
+function posture(p, lean, sprint, dt) {
+  const sign = Math.sign(lean),
+    sideVector = V(sign * Math.cos(p.yaw), 0, -sign * Math.sin(p.yaw));
+  let limit = 0;
+  if (sign && !sprint) {
+    const from = point(p, 1.59 - 0.5 * p.duck);
+    limit = sign * clamp(trace(from, sideVector, 0.52).t - 0.13, 0, 0.39);
+  }
+  p.lean = lerp(p.lean, limit, 1 - Math.exp(-dt * 17));
+  if (p.lean) {
+    let old = p.lean;
+    p.lean = 0;
+    const from = eye(p);
+    const n = trace(
+      from,
+      V(Math.cos(p.yaw) * Math.sign(old), 0, -Math.sin(p.yaw) * Math.sign(old)),
+      Math.abs(old) + 0.09,
+    );
+    p.lean = Math.sign(old) * Math.max(0, n.t - 0.09);
+  }
+  if (p.exhausted && p.stamina >= 26) p.exhausted = false;
+  p.running = !!(sprint && p.ground && p.stamina > 0 && !p.exhausted && !p.action && !p.shieldUp);
+  p.stamina = clamp(p.stamina + (p.running ? -13 : 8.4) * dt, 0, 100);
+  if (!p.stamina) p.exhausted = true;
 }
 
 export {
@@ -245,7 +307,10 @@ export {
   initCollisionGrid,
   localBoxes,
   move,
+  posture,
   slab,
+  supportAt,
   surface,
+  terrain,
   trace,
 };

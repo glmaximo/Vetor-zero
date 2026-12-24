@@ -1,5 +1,6 @@
 import { radio, sound } from '../audio/SpatialAudio.js';
 import {
+  PI,
   TAU,
   V,
   arcs,
@@ -27,8 +28,9 @@ import {
   weapons,
 } from './Context.js';
 import { gradientTex } from './Engine.js';
-import { clear, floorAt, trace } from './Physics.js';
+import { clear, floorAt, supportAt, trace } from './Physics.js';
 import { T } from './Three.js';
+import { helmetPart } from '../entities/CharacterModel.js';
 import { damage } from '../entities/Player.js';
 import { box, cyl, group, mesh } from '../maps/MapBuilder.js';
 import { getWeapon } from '../weapons/Viewmodel.js';
@@ -40,6 +42,7 @@ const temp = new T.Object3D(),
   up = V(0, 1, 0);
 function prepareFx() {
   prepTools();
+  prepDebris();
   const flashTex = gradientTex([
     [0, '#ffffffff'],
     [0.12, '#fffabcff'],
@@ -82,7 +85,7 @@ function prepareFx() {
     g.visible = false;
     missiles.push({ g, v: V(), alive: false });
   }
-  for (let i = 0; i < 260; i++) fx.push({ p: V(), v: V(), color: new T.Color(), ttl: 0 });
+  for (let i = 0; i < 440; i++) fx.push({ p: V(), v: V(), color: new T.Color(), ttl: 0 });
   function inst(geo, m) {
     let a = new T.InstancedMesh(geo, m, fx.length);
     a.frustumCulled = false;
@@ -176,6 +179,7 @@ function stamp(pool, batch, obj) {
 }
 function drawFx(dt) {
   drawTools();
+  stepDebris(dt);
   state.dust.position.set(Math.sin(state.now * 0.37), 0.13 * Math.sin(state.now), Math.cos(state.now * 0.37));
   for (let l of state.lights) {
     l.intensity *= Math.exp(-dt * 42);
@@ -194,7 +198,7 @@ function drawFx(dt) {
     if (!trace) {
       a.v.y -= dt * (shell ? 11 : 5);
       a.p.addScaledVector(a.v, dt);
-      let y = floorAt(a.p.x, a.p.z) + 0.032;
+      let y = supportAt(a.p.x, a.p.z, a.p.y + 0.09) + 0.032;
       if (a.p.y < y) {
         a.p.y = y;
         a.v.y = Math.abs(a.v.y) * 0.45;
@@ -229,6 +233,12 @@ function launchCanister(p, id, dir) {
   a.g.position.copy(eye(p));
   a.v.copy(dir).multiplyScalar(13.9);
   a.v.y += 2.68;
+  if (id === 'law') {
+    a.v.copy(dir).multiplyScalar(77);
+    a.until = state.now + 3;
+    a.g.children[0].material = state.mat.iron;
+    return true;
+  }
   a.g.children[0].material =
     state.mat[
       { he: 'olive', flash: 'iron', molotov: 'olive', inc: 'red', smoke: 'tan', decoy: 'blue' }[a.id]
@@ -242,7 +252,7 @@ function grenade(p) {
   equip(p, available(p));
 }
 function blast(pos, p, id) {
-  if (id === 'he')
+  if (id === 'he' || id === 'law')
     for (const a of clouds)
       if (a.pos.distanceTo(pos) < a.radius + 3.3) {
         a.hole.copy(a.pos).lerp(pos, 0.24);
@@ -254,12 +264,12 @@ function blast(pos, p, id) {
     placeTool(pos, p, id);
     return;
   }
-  if (id === 'he' || id === 'c4')
+  if (id === 'law' || id === 'he' || id === 'c4')
     state.screenShake = Math.max(
       state.screenShake,
       0.062 * clamp(1 - state.camera.position.distanceTo(pos) / (id === 'c4' ? 28 : 12), 0, 1),
     );
-  sound(id === 'he' || id === 'c4' ? 'boom' : id === 'smoke' ? 'hiss' : 'flash', pos);
+  sound(id === 'law' || id === 'he' || id === 'c4' ? 'boom' : id === 'smoke' ? 'hiss' : 'flash', pos);
   if (id === 'smoke') {
     if (clouds.length >= 6) clouds.shift();
     const c = fluidPool.find((a) => !clouds.includes(a));
@@ -293,7 +303,7 @@ function blast(pos, p, id) {
       u.blind = Math.max(u.blind, (0.47 + 3.85 * ((v + 1) * 0.5) ** 1.5) * (1 - d / 27));
       if (u === state.me) state.flashWhite = u.blind;
     } else if (id === 'c4' || p === u || p.side !== u.side)
-      damage(u, p, id === 'c4' ? 345 * (1 - d / 26) : 122 * (1 - d / 9), id, false);
+      damage(u, p, id === 'c4' ? 345 * (1 - d / 26) : (id === 'law' ? 185 : 122) * (1 - d / 9), id, false);
   }
 }
 function projectiles(dt) {
@@ -306,17 +316,33 @@ function projectiles(dt) {
   updateTools(dt);
   for (let a of missiles) {
     if (!a.alive) continue;
-    a.v.y -= 12 * dt;
+    if (a.id === 'law') {
+      particle('speck', a.g.position, V(0, 0.4, 0), 0.21, 0xffb150, 0.153);
+    } else a.v.y -= 12 * dt;
     let p = a.g.position,
       speed = a.v.length(),
       d = a.v.clone().normalize(),
       t = speed * dt;
     const h = trace(p, d, t + 0.073);
+    if (a.id === 'law') {
+      for (let q of state.players)
+        if (q.hp && q.side !== a.p.side) {
+          const rel = point(q, 0.94 - q.duck * 0.24).sub(p),
+            u = clamp(rel.dot(d), 0, Math.min(t, h.t));
+          rel.addScaledVector(d, -u);
+          if (Math.abs(rel.y) < 0.93 - q.duck * 0.25 && Math.hypot(rel.x, rel.z) < 0.36) {
+            h.t = u;
+            h.pos.copy(p).addScaledVector(d, u);
+            h.n.copy(d).negate();
+          }
+        }
+    }
     if (h.t < t + 0.072) {
       p.copy(h.pos).addScaledVector(h.n, 0.076);
       a.v.reflect(h.n).multiplyScalar(0.53);
       if ((a.id === 'inc' || a.id === 'molotov') && h.n.y > 0.65) a.until = state.now;
-      if (speed > 2.4) sound('bounce', p);
+      if (a.id === 'law') a.until = state.now;
+      else if (speed > 2.4) sound('bounce', p);
     } else p.addScaledVector(a.v, dt);
     p.y = Math.max(p.y, 0.074);
     a.g.rotation.x += dt * speed;
@@ -440,6 +466,8 @@ function resetTools() {
   state.markBatch.count = state.stainBatch.count = 0;
   state.markBatch.visible = state.stainBatch.visible = false;
   state.lastShot = -10;
+  for (const d of helmets) d.o.visible = false;
+  for (const m of burns) m.visible = false;
   for (const e of loot) e.o.visible = e.active = false;
   for (const a of arcs) a.until = 0;
   for (const o of stains) o.visible = false;
@@ -506,7 +534,7 @@ function dropActive() {
         clear(e, eye(u)),
     )
     .sort((a, b) => dist(a, state.me) - dist(b, state.me))[0];
-  if (ally && s !== 5) {
+  if (ally && s <= 2) {
     if (ally.bag[s]) toss(ally, ally.bag[s]);
     ally.bag[s] = w;
     equip(ally, s);
@@ -560,6 +588,11 @@ function placeTool(pos, p, id) {
     a.ping = -1;
     return;
   }
+  if (id === 'm9') a.until = state.now + 2.1;
+  const burn = burns[state.burnIndex++ % burns.length];
+  burn.visible = true;
+  burn.position.copy(pos);
+  burn.position.y += 0.015;
   for (let entry of a.plumes) {
     let q = pos.clone();
     q.x += Math.cos(entry.a) * entry.r * 3.4;
@@ -602,7 +635,7 @@ function updateTools(dt) {
   if (clouds.length) douse();
   for (let f of fires) {
     if (f.until <= state.now) continue;
-    f.radius = 0.76 + 2.64 * clamp((state.now - f.born) * 0.86, 0, 1);
+    f.radius = f.id === 'm9' ? 1.3 : 0.76 + 2.64 * clamp((state.now - f.born) * 0.86, 0, 1);
     if (f.next > state.now) continue;
     f.next = state.now + 0.24;
     for (let u of state.players)
@@ -707,10 +740,10 @@ function lowFog() {
     state.scene.add(a.volume);
   }
 }
-function fogVisibility() {
+function fogVisibility(peripheral = false) {
   for (let c of fluidPool) {
     const o = c.volume;
-    o.visible = state.lightMode && clouds.includes(c) && c.radius > 0.02;
+    o.visible = (state.lightMode || peripheral) && clouds.includes(c) && c.radius > 0.02;
     if (!o.visible) continue;
     const face =
       c.pos.distanceToSquared(state.camera.position) < (c.radius + 0.1) ** 2 ? T.BackSide : T.FrontSide;
@@ -741,6 +774,80 @@ function openSmoke(from, dir, t) {
     c.until = state.now + 0.51;
   }
 }
+const helmets = [],
+  burns = [];
+
+function prepDebris() {
+  const m = new T.MeshBasicMaterial({
+    map: gradientTex([
+      [0, '#171211df'],
+      [0.5, '#25160c98'],
+      [1, '#20110800'],
+    ]),
+    transparent: true,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 12; i++) {
+    const o = helmetPart(state.scene, i % 2);
+    o.visible = false;
+    helmets.push({ o, v: V(), ttl: 0 });
+    const q = mesh(state.scene, new T.PlaneGeometry(4, 4), m, 0, 0, 0, -PI / 2);
+    q.visible = q.castShadow = false;
+    burns.push(q);
+  }
+}
+function ejectHelmet(v, u) {
+  const h = helmets.filter((d, i) => i % 2 === v.side).reduce((a, b) => (a.ttl < b.ttl ? a : b));
+  h.o.position.copy(eye(v));
+  h.o.visible = true;
+  h.ttl = state.now + 3;
+  h.v.copy(point(v).sub(point(u)).normalize().multiplyScalar(3));
+  h.v.y = 3.5;
+  sound('helmet', h.o.position);
+  for (let i = 0; i < 9; i++)
+    particle('speck', h.o.position, V(rnd(-2, 2), rnd(0.2, 3), rnd(-2, 2)), 0.45, 0xffd584, 0.055);
+}
+function stepDebris(dt) {
+  for (let h of helmets)
+    if (h.o.visible) {
+      h.o.visible = state.now < h.ttl;
+      h.v.y -= 14 * dt;
+      h.o.position.addScaledVector(h.v, dt);
+      const p = h.o.position,
+        y = supportAt(p.x, p.z, p.y + 0.22) + 0.126;
+      if (p.y <= y) {
+        p.y = y;
+        h.v.multiplyScalar(0.43);
+        h.v.y *= -0.84;
+      }
+      h.o.rotation.z += dt * h.v.length() * 2;
+    }
+}
+function flameJet(p, o, dir) {
+  const hit = trace(o, dir, 13);
+  for (let q of state.players)
+    if (q.hp && q.side !== p.side) {
+      const v = point(q, 1.13).sub(o),
+        d = v.dot(dir);
+      if (d > 0 && d < hit.t + 0.1 && v.addScaledVector(dir, -d).length() < 0.67 + d * 0.044)
+        damage(q, p, 14, 'm9', false);
+    }
+  for (let i = 0; i < 28; i++)
+    particle(
+      'speck',
+      o.clone().addScaledVector(dir, 0.67 + (hit.t * i) / 30),
+      V(rnd(-0.56, 0.56), rnd(0.02, 1.14), rnd(-0.6, 0.6)),
+      0.21,
+      i % 3 ? 0xff6323 : 0xffd56e,
+      0.11 + i * 0.009,
+    );
+  flare(hit.pos, 17);
+  if (!(p.bag[1].ammo % 5)) {
+    sound('fire', o);
+    let ground = trace(hit.pos.clone().addScaledVector(dir, -0.13), V(0, -1, 0), 3);
+    if (ground.b) placeTool(ground.pos.addScaledVector(ground.n, 0.07), p, 'm9');
+  }
+}
 
 export {
   blast,
@@ -748,6 +855,8 @@ export {
   discharge,
   drawFx,
   dropActive,
+  ejectHelmet,
+  flameJet,
   flare,
   fogVisibility,
   grenade,

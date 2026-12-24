@@ -1,4 +1,5 @@
 import { PI, TAU, canvas, clouds, decoys, dist, sites, solids, state } from '../core/Context.js';
+import { touchEnabled } from '../core/MobileControls.js';
 import { clear } from '../core/Physics.js';
 import { operationMarkers } from '../missions/MissionManager.js';
 // Interface desenhada em coordenadas lógicas, independente da resolução 3D.
@@ -11,12 +12,12 @@ function radarBackground(k) {
   b.fillStyle = '#0c141de6';
   b.fillRect(-100, -100, 200, 200);
   b.fillStyle = '#ffffff0d';
-  for (let i = -32; i <= 32; i += 8) {
+  for (let i = -112; i <= 112; i += 20) {
     b.fillRect(i * k, -99, 1, 198);
     b.fillRect(-99, i * k, 198, 1);
   }
   for (const q of solids)
-    if (q.base < 1.8 && !q.broken) {
+    if (q.base < 1.8 && !q.broken && !q.open) {
       b.fillStyle = q.h > 2 ? '#53606a' : '#35424c';
       b.fillRect(k * q.x0, k * q.z0, q.w * k, q.d * k);
     }
@@ -27,17 +28,21 @@ function drawRadar(p, calloutName, tone, white, c, rect, label, circle, line) {
   // Radar norte fixo
   const cx = 121,
     cy = 120,
-    k = 2.93;
+    k = 0.75;
+  c.save();
+  if (touchEnabled()) {
+    c.scale(0.81, 0.81);
+  }
   c.save();
   c.beginPath();
   c.arc(cx, cy, 99, 0, TAU);
   c.clip();
   if (!state.radarMap) state.radarMap = radarBackground(k);
   c.drawImage(state.radarMap, cx - 100, cy - 100, 200, 200);
-  for (let [j, a] of sites.entries()) {
-    rect(cx + (a.x - 4.5) * k, cy + (a.z - 4) * k, 9 * k, 8 * k, '#d9782c62');
-    label(j ? 'B' : 'A', cx + a.x * k, cy + a.z * k, 21, '#ffc589');
-  }
+  if ([1, 2, 7, 8].includes(state.missionId))
+    for (let [j, a] of sites.entries()) {
+      rect(cx + (a.x - 4.5) * k, cy + (a.z - 4) * k, 9 * k, 8 * k, '#d9782c62');
+    }
   for (let a of state.players) {
     if (!a.hp || a === p || (a.side !== state.me.side && state.now - a.spotted > 1.1)) continue;
     circle(
@@ -55,7 +60,7 @@ function drawRadar(p, calloutName, tone, white, c, rect, label, circle, line) {
     const xx = cx + k * q.x,
       yy = cy + k * q.z;
     rect(xx - 4, yy - 4, 8, 8, '#ffbd45');
-    label(txt === 'MALETA' ? 'M' : txt === 'VIP' ? 'V' : '◆', xx, yy - 9, 12, '#ffd389');
+    label(txt[0], xx + 9, yy, 15, '#ffd389');
   }
   if (
     state.bomb.pos &&
@@ -96,6 +101,17 @@ function drawRadar(p, calloutName, tone, white, c, rect, label, circle, line) {
   c.strokeStyle = '#dbe4ef99';
   c.lineWidth = 1.6;
   c.stroke();
-  label(calloutName, cx, 236, 20);
+  label(calloutName, cx, 236, 18);
+  if ([1, 2, 7, 8].includes(state.missionId))
+    label(
+      'A ' + Math.ceil(dist(p, sites[0])) + ' m    B ' + Math.ceil(dist(p, sites[1])) + ' m',
+      cx,
+      258,
+      14,
+      '#ffca82',
+      'center',
+      'Mono',
+    );
+  c.restore();
 }
 export { drawRadar };

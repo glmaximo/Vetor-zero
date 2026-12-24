@@ -10,7 +10,7 @@ const state = {
   orbitFrame: 0,
   lobbyTime: 0,
   previousPaint: 0,
-  manualSkill: 1,
+  manualSkill: 2,
   ac: null,
   bus: null,
   noiseBuffer: null,
@@ -79,6 +79,8 @@ const state = {
   feedIcons: {},
   lightMode: false,
   cheapDraw: false,
+  warm: null,
+  optics: null,
   markBatch: null,
   stainBatch: null,
   muzzleSprite: null,
@@ -93,16 +95,19 @@ const state = {
   dropIndex: 0,
   stainIndex: 0,
   arcIndex: 0,
+  burnIndex: 0,
   rayStamp: 0,
   gridReady: false,
+  generation: 0,
+  ownLegs: null,
   blockers: [],
-  midScreen: null,
   missionId: 1,
   squad: 5,
   roundBase: null,
   objectiveState: null,
   earned: 0,
   selectedOp: 1,
+  assessment: null,
   radarMap: null,
   shieldView: null,
   yellowMat: null,
@@ -136,9 +141,9 @@ function canvas(w, h = w) {
   return c;
 }
 const sides = ['CT', 'TR'],
-  colors = ['#82ceff', '#ffa263'],
-  sites = [V(-21, 0, -8), V(21, 0, -8)],
-  spawns = [V(0, 0, -25), V(0, 0, 25)];
+  colors = ['#7dc8ff', '#ff706c'],
+  sites = [V(-36, 0, -82), V(36, 4, -82)],
+  spawns = [V(0, 0, -100), V(0, 0, 102)];
 const view = $('view'),
   hud = $('hud'),
   ctx = hud.getContext('2d'),
@@ -152,14 +157,24 @@ const solids = [],
   markers = [],
   weapons = {},
   botModels = [];
-const eye = (p) => V(p.x, p.y + 1.59 - 0.5 * p.duck, p.z),
+const eye = (p) =>
+    V(
+      p.x + Math.cos(p.yaw) * (p.lean || 0),
+      p.y + 1.59 - 0.5 * p.duck - 0.19 * Math.abs(p.lean || 0),
+      p.z - Math.sin(p.yaw) * (p.lean || 0),
+    ),
   point = (p, h = 0) => V(p.x, p.y + h, p.z),
-  inSite = (p) => sites.findIndex((s) => Math.abs(s.x - p.x) <= 4.5 && Math.abs(s.z - p.z) <= 4),
+  inSite = (p) =>
+    sites.findIndex(
+      (s) => Math.abs(s.x - p.x) <= 4.5 && Math.abs(s.z - p.z) <= 4 && Math.abs(s.y - p.y) < 0.8,
+    ),
   inBuy = () =>
     state.me &&
     state.me.hp > 0 &&
     (dist(state.me, state.roundBase) < 8.1 || state.missionId === 10) &&
-    (state.elapsed < 22 || state.missionId === 10) &&
+    (state.missionId === 7 && state.round > 1
+      ? state.frozen > 0
+      : state.elapsed < 22 || state.missionId === 10) &&
     state.phase === 'live';
 function note(msg, duration = 2) {
   state.notice = msg;

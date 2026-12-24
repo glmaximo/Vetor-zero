@@ -7,7 +7,7 @@ import { guns, sideAllowed } from '../weapons/WeaponCatalog.js';
 import { equip, gun } from '../weapons/WeaponSystem.js';
 // Valores de equilíbrio do Vetor Zero. Catálogo e loja compartilham o preço de cada item.
 const cash = { cap: 16000, c4: 400, win: 3300, loss: [1400, 1900, 2400, 2900, 3400] };
-const startCash = () => ([1, 7].includes(state.missionId) ? 800 : state.missionId === 10 ? cash.cap : 5600);
+const startCash = () => ([1, 8].includes(state.missionId) ? 800 : state.missionId === 10 ? cash.cap : 5600);
 function killReward(id) {
   const g = guns[id];
   let reward =
@@ -33,9 +33,9 @@ function payTeams(won) {
   }
 }
 function consumeMed(p) {
-  if (!p.med || p.hp === 100 || p.hp <= 0 || p.action) return;
+  if (!p.med || p.hp >= 110 || p.hp <= 0 || p.action) return;
   p.med = false;
-  p.hp = Math.min(p.hp + 50, 100);
+  p.hp = Math.min(p.hp + 50, 110);
   sound('equip');
   note('Medi-Shot aplicado', 1.6);
 }

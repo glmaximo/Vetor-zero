@@ -15,17 +15,18 @@ import {
   rnd,
   state,
 } from '../core/Context.js';
-import { drawFx, toss } from '../core/ObjectPool.js';
-import { accelerate, gravity, move, surface } from '../core/Physics.js';
-import { coverPoint } from './BotAI.js';
-import { interact } from '../missions/MissionManager.js';
+import { releaseTouch, touch } from '../core/MobileControls.js';
+import { drawFx, ejectHelmet, nearDrop, pickUp, toss } from '../core/ObjectPool.js';
+import { accelerate, gravity, move, posture, surface } from '../core/Physics.js';
+import { coverPoint, heardEvent } from './BotAI.js';
+import { carrying, interact } from '../missions/MissionManager.js';
 import { paintHud } from '../ui/HUDManager.js';
 import { viewModels } from '../weapons/Viewmodel.js';
 import { guns, zoomRatio } from '../weapons/WeaponCatalog.js';
-import { cooldown, shot } from '../weapons/WeaponSystem.js';
+import { breath, cooldown, shot } from '../weapons/WeaponSystem.js';
 function damage(v, u, n, id, head, wall = false) {
   if (!v.hp || v.safeUntil > state.now) return;
-  if (v.vip) n *= 0.68;
+  if (v.heavy) n *= 0.86;
   if (
     v.shieldUp &&
     v.shield &&
@@ -38,7 +39,14 @@ function damage(v, u, n, id, head, wall = false) {
   }
   const protectedHit =
     v.armor && (!head || v.helmet) && !['knife', 'c4', 'inc', 'molotov', 'zeus'].includes(id);
-  const hit = Math.ceil(n * (protectedHit ? guns[id]?.armor || 0.84 : 1));
+  let hit = Math.ceil(n * (protectedHit ? guns[id]?.armor || 0.84 : 1));
+  if (head && v.helmet) {
+    v.helmet = false;
+    ejectHelmet(v, u);
+    if (!v.heavy && ['de', 'ak', 'awp', 'scar', 'g3', 'scout'].includes(id)) hit = Math.max(hit, v.hp);
+    else hit = Math.min(Math.max(0, v.hp - 1), Math.round(hit * (v.heavy ? 0.37 : 0.45)));
+  }
+  if (v === state.me) state.assessment.hurt += Math.min(v.hp, hit);
   if (protectedHit) v.armor = Math.max(0, v.armor - Math.ceil(n * 0.26));
   if (u !== v && u.side !== v.side && id !== 'c4') {
     const effective = Math.min(v.hp, hit);
@@ -58,9 +66,20 @@ function damage(v, u, n, id, head, wall = false) {
     sound('hit');
   } else if (v.hp && u !== v) {
     v.heard = point(u);
+    if (state.now > v.coverTime && state.level > 0) {
+      const ally = state.players
+        .filter((a) => a.hp && a.side === v.side && a !== v && a !== state.me && !a.target && dist(a, v) < 22)
+        .sort((a, b) => dist(a, v) - dist(b, v))[0];
+      if (ally) {
+        ally.lastTrade = state.now;
+        ally.heard = point(u);
+        ally.attention = state.now + 2.2;
+        ally.routeTime = 0;
+      }
+    }
     v.attention = state.now + 3;
     v.think = 0;
-    if (state.now > v.coverTime + 1.1 && !v.action) {
+    if (state.now > v.coverTime + 1.1 && !v.action && !v.sniper && !v.vip) {
       v.cover = coverPoint(v, u);
       v.coverTime = state.now + rnd(0.75, 1.56);
       v.routeTime = 0;
@@ -109,6 +128,8 @@ function damage(v, u, n, id, head, wall = false) {
   });
   state.feed.length = Math.min(5, state.feed.length);
   if (v === state.me) {
+    releaseTouch();
+    keys.clear();
     state.inspecting = state.zoom = 0;
     state.watch = state.me.i;
     state.noticeTime = 0;
@@ -121,25 +142,40 @@ function steps(p, dt, silent) {
   p.step += dt * p.speed * 2.16;
   if (p.step >= p.nextFoot) {
     p.nextFoot = p.step + PI;
-    if (!silent && p.speed > 1.28) sound(surface(p), p === state.me ? null : point(p));
+    if (!silent && p.speed > 1.28) {
+      heardEvent(p, p.running ? 28 : 16);
+      sound(surface(p), p === state.me ? null : point(p));
+    }
   }
 }
 function playerStep(dt) {
   const p = state.me;
   cooldown(p, dt);
   const key = (k) => Number(keys.has(k)),
-    slow = key('ShiftLeft') || key('ShiftRight'),
+    slow = touch.silent || key('ShiftLeft') || key('ShiftRight'),
     duck = key('ControlLeft') || key('ControlRight');
   p.duck = lerp(p.duck, duck, 1 - Math.exp(-dt * 16));
-  const x = key('KeyD') - key('KeyA'),
-    z = key('KeyS') - key('KeyW'),
-    mag = Math.hypot(x, z) || 1,
-    speed =
-      5.46 *
-      (p.shieldUp ? 0.58 : 1) *
-      guns[p.id].speed *
-      (duck ? 0.39 : slow ? 0.49 : 1) *
-      (state.zoom ? 0.56 : 1);
+  const x = key('KeyD') - key('KeyA') + touch.x,
+    z = key('KeyS') - key('KeyW') + touch.z,
+    mag = Math.max(1, Math.hypot(x, z));
+  posture(
+    p,
+    key('KeyE') - key('KeyQ'),
+    (touch.sprint || key('AltLeft') || key('CapsLock')) &&
+      z < -0.5 &&
+      !duck &&
+      !slow &&
+      !state.zoom &&
+      !state.mouseDown,
+    dt,
+  );
+  const speed =
+    5.46 *
+    (p.shieldUp ? 0.58 : 1) *
+    guns[p.id].speed *
+    (duck ? 0.39 : slow ? 0.49 : p.running ? 1.54 : 1) *
+    (state.zoom ? 0.56 : 1) *
+    (carrying(p) ? 0.85 : 1);
   const c = Math.cos(p.yaw),
     s = Math.sin(p.yaw);
   accelerate(p, ((x * c + z * s) * speed) / mag, ((z * c - x * s) * speed) / mag, dt);
@@ -154,7 +190,9 @@ function playerStep(dt) {
   gravity(p, dt);
   p.speed = Math.hypot(p.x - a, p.z - b) / dt;
   steps(p, dt, slow || duck);
-  interact(p, key('KeyE'), dt);
+  interact(p, key('KeyF'), dt);
+  if (state.missionId === 8 && !p.bag[1] && p.speed > 0.5 && nearDrop() && guns[nearDrop().w.id].slot === 1)
+    pickUp();
   if (state.tap || ((state.mouseDown || keys.has('KeyH')) && guns[p.id].auto)) {
     shot(p);
     state.tap = false;
@@ -177,7 +215,12 @@ function render(dt) {
   state.camera.position.y += Math.cos(p.step * 2) * p.speed * 0.0026 - lower * 0.94;
   if (dt > 0 && Math.abs(oldY - state.camera.position.y) < 0.23)
     state.camera.position.y = lerp(oldY, state.camera.position.y, 1 - Math.exp(-dt * 41));
-  state.camera.rotation.set(clamp(p.pitch + p.recoilY, -1.53, 1.53), p.yaw + p.recoilX, lower * 0.64);
+  state.camera.rotation.set(
+    clamp(p.pitch + p.recoilY + breath(p, 1), -1.53, 1.53),
+    p.yaw + p.recoilX + breath(p, 0),
+    lower * 0.64 - p.lean * 0.29,
+  );
+  if (p.suppression) state.camera.rotation.z += Math.sin(state.now * 43) * p.suppression * 0.02;
   if (state.screenShake > 0.0001) {
     state.camera.rotation.x += rnd(-state.screenShake, state.screenShake);
     state.camera.rotation.z += rnd(-state.screenShake, state.screenShake);
@@ -190,7 +233,7 @@ function render(dt) {
   followView();
   viewModels(p, dt);
   drawFx(dt);
-  state.post.draw(!dead && !state.zoom);
+  state.post.draw(!dead);
   paintHud(p, dt);
 }
 

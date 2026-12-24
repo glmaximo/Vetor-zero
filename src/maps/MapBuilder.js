@@ -1,5 +1,6 @@
-import { V, state } from '../core/Context.js';
-import { clear } from '../core/Physics.js';
+import { PI, TAU, V, canvas, pr, solids, state } from '../core/Context.js';
+import { pbr, tex } from '../core/Engine.js';
+import { addBox, clear, localBoxes, terrain } from '../core/Physics.js';
 import { T } from '../core/Three.js';
 // Geometrias repetidas compartilham um material e são agrupadas por lote.
 function mesh(g, geo, m, x, y, z, rx = 0, ry = 0, rz = 0) {
@@ -275,17 +276,152 @@ function tuneMaps() {
   }
 }
 
+// Batches independentes dos lotes de paredes para não duplicar as copas.
+function plantGrove() {
+  const pine = [],
+    trunk = [],
+    grass = [];
+  for (let k = 0; k < 360; k++) {
+    let x = pr() * 194 - 97,
+      z = pr() * 223 - 110,
+      h = 5 + pr() * 11;
+    if (Math.abs(x) < 12 || (Math.abs(x) < 65 && (z < 25 || z > 89 || pr() < 0.54))) continue;
+    let y = terrain(x, z);
+    if (localBoxes(x, z).some((b) => Math.abs(b.x - x) < b.w * 0.5 + 1 && Math.abs(b.z - z) < b.d * 0.5 + 1))
+      continue;
+    trunk.push([x, y + h * 0.34, z, 0.27, h * 0.71, 0.27]);
+    if (Math.abs(x) < 80 && Math.abs(z) < 110) addBox(x, z, 0.45, 0.45, h * 0.7, 'wood', y);
+    for (let t = 0; t < 4; t++) {
+      let r = h * (0.195 - 0.028 * t);
+      pine.push([x, y + h * (0.46 + t * 0.123), z, r, h * 0.394, r]);
+    }
+  }
+  for (let k = 0; k < 3900; k++) {
+    const x = pr() * 151 - 75,
+      z = 25 + pr() * 78;
+    if (Math.abs(x - 5 * Math.sin(z * 0.09)) < 4) continue;
+    grass.push([x, terrain(x, z) + 0.11, z, 0.083, 0.15 + pr() * 0.45, 0.08]);
+  }
+  for (const [list, geo, m] of [
+    [trunk, new T.CylinderGeometry(0.72, 1, 1, 6), state.mat.rope],
+    [pine, new T.ConeGeometry(1, 1, 8), state.mat.leaf],
+    [grass, new T.ConeGeometry(1, 1, 3), state.mat.leaf2],
+  ]) {
+    const o = new T.InstancedMesh(geo, m, list.length),
+      q = new T.Object3D();
+    list.forEach(([x, y, z, w, h, d], i) => {
+      q.position.set(x, y, z);
+      q.scale.set(w, h, d);
+      q.rotation.y = pr() * 6;
+      q.updateMatrix();
+      o.setMatrixAt(i, q.matrix);
+      o.setColorAt(i, new T.Color().setScalar(0.47 + pr() * 0.83));
+    });
+    o.receiveShadow = true;
+    o.castShadow = list === pine;
+    state.scene.add(o);
+  }
+}
+function landscape() {
+  const c = canvas(1680, 2280),
+    ctx = c.getContext('2d');
+  ctx.scale(10, 10);
+  ctx.translate(84, 114);
+  const gr = ctx.createLinearGradient(0, 15, 0, 30);
+  gr.addColorStop(0, '#958c7f');
+  gr.addColorStop(1, '#82834c');
+  ctx.fillStyle = gr;
+  ctx.fillRect(-84, -114, 168, 228);
+  ctx.lineWidth = 0.066;
+  ctx.strokeStyle = '#605e563b';
+  for (let i = -84; i < 84; i += 6) for (let j = -114; j < 17; j += 6) ctx.strokeRect(i, j, 6, 6);
+  for (let k = 0; k < 3900; k++) {
+    ctx.fillStyle = k % 2 ? '#5b502511' : '#d9c39313';
+    ctx.beginPath();
+    ctx.arc(pr() * 168 - 84, pr() * 228 - 114, pr() * 4 + 0.02, 0, 7);
+    ctx.fill();
+  }
+  for (let i = 0; i < 3500; i++) {
+    const z = 16 + pr() * 98,
+      x = 5 * Math.sin(z * 0.09) + (pr() - 0.5) * 7;
+    ctx.fillStyle = '#d5ad7760';
+    ctx.fillRect(x, z, pr(), pr() * 1.4);
+  }
+  for (let b of solids) {
+    if (b.base > 2 || b.d > 80 || b.w > 80) continue;
+    for (let i = 1; i <= 5; i++) {
+      ctx.fillStyle = '#211c181a';
+      ctx.fillRect(b.x0 - 0.17 * i, b.z0 - 0.17 * i, b.w + 0.34 * i, b.d + 0.34 * i);
+    }
+  }
+  ctx.fillStyle = '#ffcd74';
+  for (let k = -90; k < 19; k += 4) for (let x of [-4, 4]) ctx.fillRect(x, k, 0.16, 2);
+  let img = ctx.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < img.data.length; i += 4) {
+    let d = (pr() - 0.5) * 29;
+    for (let k = 0; k < 3; k++) img.data[i + k] += d;
+  }
+  ctx.putImageData(img, 0, 0);
+  const geo = new T.PlaneGeometry(168, 228, 128, 174).rotateX(-PI / 2),
+    attr = geo.attributes.position;
+  for (let i = 0; i < attr.count; i++) attr.setY(i, terrain(attr.getX(i), attr.getZ(i)) - 0.013);
+  geo.computeVertexNormals();
+  const noise = state.mat.stone.map.clone();
+  noise.repeat.set(37, 49);
+  noise.needsUpdate = true;
+  mesh(
+    state.scene,
+    geo,
+    pbr(0xffffff, 0, 0.93, { map: tex(c), bumpMap: noise, bumpScale: 0.04 }),
+    0,
+    0,
+    0,
+  ).castShadow = false;
+}
+// Duas cristas irregulares, com iluminação por face e silhuetas independentes.
+function mountainRange() {
+  for (let j = 0; j < 2; j++) {
+    const geo = new T.PlaneGeometry(1, 1, 180, 5),
+      attr = geo.attributes.position;
+    let line = [];
+    for (let i = 0; i <= 180; i++) {
+      const a = (i * TAU) / 180;
+      let h =
+        26 +
+        16 * j +
+        Math.sin(5 * a + j) * 9 +
+        9 * Math.cos(11 * a - j) +
+        6 * Math.sin(23 * a + j) +
+        4 * Math.cos(42 * a);
+      line.push(h);
+    }
+    for (let i = 0; i < attr.count; i++) {
+      let k = i % 181,
+        v = Math.floor(i / 181) / 5,
+        a = (TAU * k) / 180;
+      let r = 154 + 57 * j + pr() * 6 - 30 * v;
+      attr.setXYZ(i, Math.cos(a) * r, line[k] * (1 - v) - 5 * v + pr() * 2, Math.sin(a) * r);
+    }
+    geo.computeVertexNormals();
+    let m = pbr(j ? 0x617782 : 0x4a5f60, 0, 0.97, { side: T.DoubleSide, flatShading: true });
+    const o = mesh(state.scene, geo, m, 0, 0, 0);
+    o.castShadow = o.receiveShadow = false;
+  }
+}
+
 export {
   ball,
   box,
   colouredGeometry,
   cyl,
   group,
+  landscape,
   lastCull,
   mesh,
+  mountainRange,
   packMap,
+  plantGrove,
   rod,
-  terrainTint,
   tuneMaps,
   visibility,
 };
